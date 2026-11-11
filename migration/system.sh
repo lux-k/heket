@@ -3,7 +3,7 @@
 set -euo pipefail
 
 version_int() {
-    local version="$1"
+    local version="${1#v}"
     awk -v v="$version" 'BEGIN { printf "%d\n", v * 100 }'
 }
 

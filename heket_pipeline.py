@@ -233,7 +233,8 @@ def process_file(path):
             detection_id = cur.lastrowid
 
             for res in results:
-                bout_id = bout_get(source_id=source_id,label=prediction,detection_id=detection_id)
+
+                bout_id = bout_get(source_id=source_id,label=prediction,detection_id=detection_id,confidence=confidence)
                 cur.execute("""INSERT INTO detection_slices (detection_id, offset, duration, prediction, confidence, bout_id) VALUES (?, ?, ?, ?, ?,?)""",
                             [detection_id, res["offset"], res["duration"], res["prediction"], res["confidence"], bout_id])
                 bout_notate(source_id=source_id, label=res["prediction"],confidence=res["confidence"],detection_id=detection_id)
@@ -262,10 +263,14 @@ def cache_targets():
 
     return results
 
-def bout_get(source_id, label, detection_id):
+def bout_get(source_id, label, detection_id, confidence):
     global SOURCE_CFGS
 
     if source_id not in SOURCE_CFGS:
+        return None
+
+    # the detection at least has to be strong
+    if confidence < heket_config.CONF_STRONG:
         return None
 
     bouts = SOURCE_CFGS[source_id]["bouts"]

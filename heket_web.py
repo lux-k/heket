@@ -981,11 +981,12 @@ def detection_delete( recs ):
             to_delete.append( {"id": rows[0][0], "file": rows[0][1]} )
 
         #clean up slices
-        cur.execute(f"""select d.file, ds.labeled, ds.offset, ds.duration from detections d join detection_slices ds on d.id = ds.detection_id where d.id = ? and ds.labeled is not null""", [detection_id])
+        cur.execute(f"""select d.file, ds.labeled, ds.offset, ds.duration, ds.labeled from detections d join detection_slices ds on d.id = ds.detection_id where d.id = ?""", [detection_id])
         rows = cur.fetchall()
         for r in rows:
-            file, path = heket_common.slice_to_filename(label=r[1],file=r[0],duration=r[3],offset=r[2])
-            heket_common.delete_file(file)
+            if r[4]:
+                file, path = heket_common.slice_to_filename(label=r[1],file=r[0],duration=r[3],offset=r[2])
+                heket_common.delete_file(file)
             cur.execute(f"""delete from detection_slices where detection_id = ?""", [detection_id])
 
     for d in to_delete:
@@ -2291,6 +2292,77 @@ def classifier_watcher():
 
             last_mod = curr_mod
         time.sleep(3)
+
+
+def classifier_demo_page(prediction=""):
+    html = "<h1>Classifier Demo</h1><ul>Picture this being an app on a phone. The user either records live audio or finds a recorded clip on their phone.<br>I provided some frog clips below for convenience.</ul>"
+    html += "<h2>Sample Audio</h2>"
+    html += "<ul>Listen to each sound to verify the content. Then, download them.<br><br>"
+    html += "<li>American Bullfrog<br><audio controls style=\"height:10px;\" src=\"/heket/sounds/Bullfrog_Sample.wav\"></audio><br><br>"
+    html += "<li>Fowler's Toad<br><audio controls style=\"height:10px;\" src=\"/heket/sounds/Fowlers_Sample.wav\"></audio><br><br>"
+    html += "<li>Mystery Sound<br><audio controls style=\"height:10px;\" src=\"/heket/sounds/Mystery_Sample.wav\"></audio><br><br>"
+    html += "</ul>"
+    if prediction != "":
+        html += f"<h2>Prediction Result</h2><ul>{prediction}</ul>"
+    html += "<h2>Classify Audio</h2>"
+    html += "<ul>Upload a sample clip or find your own. Click 'Identify' to ask Heket for a prediction.<br><br>"
+    html += "<form method=\"POST\" enctype=\"multipart/form-data\"><input type=\"file\" name=\"file\">"
+    html += "<button type=\"submit\">Identify</button></form>"
+    html += "</ul>"
+    
+    return make_classifier_page(title="Test Heket", content=html)
+    
+
+@app.route('/heket/classifier_demo/', methods=['GET', 'POST'])
+def classifier_demo(prediction=""):
+    if request.method == 'POST':
+        return classifier_demo_classify()
+    else:
+        return classifier_demo_page()
+
+def classifier_demo_classify():
+    file = request.files["file"]
+    start = 0
+    
+    res = prepare_audio_file(file, start)
+    if "trimmed_file" in res and res["trimmed_file"] is not None:
+        pred_result = None
+        try:
+            out = subprocess.check_output(sys.executable + ' heket_predict.py ' + res["trimmed_file"], shell=True).decode('utf-8').splitlines()[-1]
+            pred_result = json.loads(out)
+        except Exception as e:
+            print(f"Error running predictor: {e}")
+
+        heket_common.delete_file(res["trimmed_file"])
+        
+        if pred_result is not None:
+            pred_result["confidence"] = int(100 * float(pred_result["confidence"]))
+            return classifier_demo_page(prediction="Prediction is " + pred_result["prediction"] + " with a confidence of " + str(pred_result["confidence"]) + "%." )
+        else:
+            return classifier_demo_page(prediction="Prediction error")
+    else:
+        return classifier_demo_page(prediction="Prediction error")
+
+def make_classifier_page(title = "Home", content = ""):
+    html = f"<html><head><title>Heket v{heket_config.VERSION}: {title}</title>"
+    html += """
+<link rel="stylesheet" href="/web_assets/style.css">
+<link rel="apple-touch-icon" sizes="180x180" href="/web_assets/icons/apple-touch-icon.png">
+<link rel="icon" type="image/png" sizes="32x32" href="/web_assets/icons/favicon-32x32.png">
+<link rel="icon" type="image/png" sizes="16x16" href="/web_assets/icons/favicon-16x16.png">
+<link rel="manifest" href="/web_assets/icons/site.webmanifest">
+</head><body>
+"""    
+    html +="<div style=\"width: 100%; margin-bottom: 20px; text-align: center;\">"
+    html += f"<img src=\"/web_assets/heket_logo_small.png\"></div><br>"
+    html += f"<div style=\"width: fit-content; margin: 0 auto;\">{content}</div>"
+    html += "<br><center><div style=\"width: 100%; margin-bottom: 20px;\">"
+    html += f"Heket v{heket_config.VERSION} by <a href=\"mailto:kevin@turtlepond.us\">Kevin Lux</a>; Github <a href=\"https://github.com/lux-k/heket\"><img height=\"15\" width=\"15\" src=\"/web_assets/github.svg\"></a>; <a href=\"https://turtlepond.us\">TurtlePond.us</a><br>"
+    html += "</div></center>"
+    html += """
+"""
+    html += "</body></html>"
+    return html
 
 @app.route('/classifier_message', methods=['POST'])
 def classifier_message():
