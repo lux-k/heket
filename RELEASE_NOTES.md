@@ -1,0 +1,42 @@
+# Heket 0.27 — release notes (draft)
+
+This release expands Heket's support for field recorder workflows, original audio preservation, local acoustic analysis and user-defined observations.
+
+## Custom records
+
+- Import portable JSON record definitions and create forms for environmental measurements, field observations or other supporting information.
+- Associate records with an individual audio source or the entire Heket installation.
+- Create, edit and delete saved records; generate readable observation summaries from their definitions using JMESPath.
+- Manage record definitions in Setup, including enabling and disabling individual versions.
+- Generate or refine definitions using an external LLM and the published [Record Definition Specification](RECORD_DEFINITION_SPEC.md). AI is not required at form runtime.
+
+## Field acquisition and archival
+
+- Add removable-media acquisition status reporting and an SD card reader status widget.
+- Add optional formatting of recorder media after processing.
+- Add configurable archival of original PAM audio, with per-source selection and a local staging directory.
+- Add local folder, AWS-compatible S3 and Azure storage options through TurtlePond storage.
+- Add rclone as a dependency and supervise the archival process from the pipeline.
+- Correct numeric handling of source latitude and longitude.
+
+## Acoustic analysis and extensibility
+
+- Add a classifier-only demonstration mode.
+- Add an experimental RMS-based interestingness metric to help prioritize uncertain recordings for review.
+- Introduce a DSP class and support local overrides of classifier and DSP components.
+- Correct low-confidence predictions appearing in calling bouts.
+- Display per-class detection, labeling and contribution counts.
+
+## Interface and dependencies
+
+- Reorganize Setup into tabs and add source information and record dialogs.
+- Add JMESPath and Jedison for observation summaries and form rendering.
+- Adopt AGPL-3.0-only licensing for Heket.
+
+## Deployment notes
+
+Native installations need rclone for archival; removable-media formatting also depends on the host-side utilities and permissions established by the installer. Review the updated installation instructions before deploying.
+
+Back up the existing Heket data directory before upgrading. Test audio acquisition and archival before enabling automatic SD card formatting. Imported originals and the Heket database have different backup requirements.
+
+The interestingness metric is experimental and does not establish species identity or rarity. Review generated forms and classifier results before relying on them for scientific observations.
