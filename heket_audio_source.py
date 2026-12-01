@@ -1,3 +1,6 @@
+# Copyright (c) 2026 Kevin Lux
+# SPDX-License-Identifier: AGPL-3.0-only
+
 from abc import ABC, abstractmethod
 from typing import BinaryIO
 from io import BytesIO
@@ -28,11 +31,13 @@ class AudioSource(ABC):
                 "type": "text",
                 "label": "Latitude",
                 "required": True,
+                "coerce": float
             },
             "longitude": {
                 "type": "text",
                 "label": "Longitude",
                 "required": True,
+                "coerce": float
             },
         }
 
@@ -326,6 +331,17 @@ class PAMAudioSource(AudioSource):
                 "required": True,
                 "coerce": float
             },
+            "archive": {
+                "type": "checkbox",
+                "label": "Archive to Storage",
+                "required": False,
+            },
+            "format": {
+                "type": "checkbox",
+                "label": "Format After Processing",
+                "required": False,
+            },
+
         }    
 
 _backends = {

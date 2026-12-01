@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+# Copyright (c) 2026 Kevin Lux
+# SPDX-License-Identifier: AGPL-3.0-only
 set -e
 
 INSTALL_DIR="/opt/heket"

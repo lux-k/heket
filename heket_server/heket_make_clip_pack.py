@@ -1,3 +1,6 @@
+# Copyright (c) 2026 Kevin Lux
+# SPDX-License-Identifier: AGPL-3.0-only
+
 import tarfile
 import sys
 import json

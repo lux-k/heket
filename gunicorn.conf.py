@@ -1,3 +1,6 @@
+# Copyright (c) 2026 Kevin Lux
+# SPDX-License-Identifier: AGPL-3.0-only
+
 bind = "0.0.0.0:5000"
 
 worker_class = "gevent"

@@ -1,3 +1,6 @@
+# Copyright (c) 2026 Kevin Lux
+# SPDX-License-Identifier: AGPL-3.0-only
+
 import shutil
 import os
 import heket_config
@@ -7,6 +10,7 @@ import requests
 import subprocess
 from pathlib import Path
 import sys
+import importlib.util
 
 def delete_file(path):
     try:
@@ -23,7 +27,9 @@ def move_file(src, dst):
         print(f"Error moving {src} → {dst}: {e}")
 
 def get_db():
-    return sqlite3.connect(heket_config.DB_FILE)
+    db = sqlite3.connect(heket_config.DB_FILE)
+    db.execute("PRAGMA foreign_keys = ON")
+    return db
 
 def ensure_column(conn, table, column, col_type):
     cur = conn.cursor()
@@ -164,6 +170,53 @@ def db_setup():
     )
     """)
 
+    CONN.cursor().execute("""
+    CREATE TABLE if not exists interestingness (
+        interesting_id INTEGER PRIMARY KEY autoincrement,
+        detection_id INTEGER NOT NULL,
+        method TEXT NOT NULL,
+        version TEXT NOT NULL,
+        score REAL NOT NULL,
+        calculated_ts int,
+
+        FOREIGN KEY (detection_id)
+            REFERENCES detections(id)
+            ON DELETE CASCADE,
+
+        UNIQUE (detection_id, method, version)
+    )
+    """)
+
+    CONN.cursor().execute("""
+    CREATE TABLE IF NOT EXISTS record_definitions (
+        record_def_id INTEGER PRIMARY KEY AUTOINCREMENT,
+		name text not null,
+        version text not null,
+		definition text not null,
+		created_ts int not null,
+		active int not null,
+        scope text not null,
+        jmes_succinct text not null
+    )
+    """)
+
+    CONN.cursor().execute("""
+    CREATE TABLE IF NOT EXISTS records (
+        record_id INTEGER PRIMARY KEY AUTOINCREMENT,
+		record_def_id int not null,
+        source_id int,
+        observed_ts int not null,
+        data text not null,
+        created_ts int not null,
+        modified_ts int,
+		
+		FOREIGN KEY (record_def_id)
+		REFERENCES record_definitions(record_def_id),
+
+        FOREIGN key (source_id)
+        references sources(source_id)
+    )
+    """)
 
     CONN.commit()
     CONN.close()
@@ -260,3 +313,18 @@ def kill_proc(proc):
         except subprocess.TimeoutExpired:
             proc.kill()
             proc.wait() 
+
+def load_override(filename):
+    path = Path(heket_config.OVERRIDE_DIR) / filename
+
+    if not path.is_file():
+        return None
+
+    spec = importlib.util.spec_from_file_location(
+        f"heket_override_{path.stem}", path
+    )
+
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+
+    return module

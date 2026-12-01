@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+# Copyright (c) 2026 Kevin Lux
+# SPDX-License-Identifier: AGPL-3.0-only
 #v.01
 
 set -euo pipefail
@@ -61,7 +63,10 @@ apt-get install -y \
     git \
     python3 \
     python3-venv \
-    ffmpeg
+    ffmpeg \
+    exfatprogs \
+    dosfstools \
+    rclone
 
 #
 # Resolve Heket version

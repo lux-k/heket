@@ -1,3 +1,6 @@
+# Copyright (c) 2026 Kevin Lux
+# SPDX-License-Identifier: AGPL-3.0-only
+
 import requests
 import os
 import re
@@ -33,8 +36,10 @@ AUDIO_CHECK = 50
 SOURCE_ID = None
 SOURCE_CFG = None
 SOURCE_PATH = None
+ARCHIVE_PATH = None
 END = False
 PAM_SOURCES = []
+STATUS = None
 
 def handle_reload(signum, frame):
     global reload_flag
@@ -61,6 +66,7 @@ def reload_config():
     global SOURCE_CFG
     global SOURCE_PATH
     global reload_flag
+    global ARCHIVE_PATH
 
     print("Reloading config")
 
@@ -69,6 +75,8 @@ def reload_config():
     conn = heket_common.get_db()
     cur = conn.cursor()
     cur.execute("""select config from sources where source_id = ? and enabled = ?""", [SOURCE_ID, 1])
+#    cur.execute("""select config from sources where source_id = ? and enabled = ?""", [SOURCE_ID, 0]) ##
+
     rows = cur.fetchall()
     if len(rows) == 0:
         print("Source", SOURCE_ID, "doesn't exist or is disabled.")
@@ -78,6 +86,7 @@ def reload_config():
     else:
         SOURCE_CFG = json.loads(rows[0][0])
         SOURCE_PATH = os.path.join(heket_config.IN_DIR,str(SOURCE_ID))
+        ARCHIVE_PATH = os.path.join(heket_config.ARCHIVE_DIR,"raw_recordings",str(SOURCE_ID))
     
 reload_config()
 
@@ -97,6 +106,18 @@ def process_file(path):
         print(f"Error processing acq {path}: {e}")
         heket_common.delete_file(path)
 
+def notify_status(status):
+    global SOURCE_ID
+    global STATUS
+    STATUS = status
+    notify_pipeline(topic="acquire_status", data={"source_id": SOURCE_ID, "status": STATUS})    
+
+def notify_pipeline(topic, data={}):
+    try:
+        response = requests.post('http://localhost:4999/' + topic, json=data)
+    except Exception as e:
+        print(f"Error sending notification to pipeline: {e}")
+
 def notify_web(topic, data={}):
     try:
         response = requests.post('http://localhost:5000/classifier_message', json={'topic': topic, 'data': data})
@@ -108,6 +129,7 @@ def start_acq():
     global SOURCE_ID
     global SOURCE_CFG
     global SOURCE_PATH
+    global ARCHIVE_PATH
 
     os.makedirs(heket_config.IN_DIR, exist_ok=True)
     os.makedirs(SOURCE_PATH, exist_ok=True)
@@ -149,18 +171,21 @@ def start_acq():
         #most time is spent waiting for udevadm to return something.. 
         #this will rewrite the shutdown handler so interrupts work against the select
         #so you've been warned
-        ret_val = heket_audio_source.ExternalAudioSource.monitor_udev(timeout=None,fn=heket_audio_source.ExternalAudioSource.grab_dev,target=SOURCE_CFG["device"])
-#        ret_val = "prototype"
+        notify_status("ready")
+        ret_val = heket_audio_source.ExternalAudioSource.monitor_udev(timeout=None,fn=heket_audio_source.ExternalAudioSource.grab_dev,target=SOURCE_CFG["device"]) ###
+        notify_status("busy")
+#        ret_val = "prototype" ##
         if ret_val is not None:
             notify_web(topic="notification", data={"message": "Detected external storage insertion..."})
             print("Received a device we own:", ret_val)
             mount_path = Path(os.path.join(SOURCE_PATH, "mount"))
-#            mount_path = Path("wa")
+#            mount_path = Path("wa") ##
             os.makedirs(str(mount_path), exist_ok=True)
             work_path = Path(os.path.join(SOURCE_PATH, "work"))
             os.makedirs(str(work_path), exist_ok=True)
             print("Mounting to", str(mount_path))
-            mount = subprocess.run(["sudo", "/opt/heket/contrib/heket-mounter.sh", "mount", ret_val, str(SOURCE_ID)], check=True)
+            subprocess.run(["sudo", "/opt/heket/contrib/heket-mounter.sh", "mount", ret_val, str(SOURCE_ID)], check=True) ###
+            pam = None
             try:
                 print("Discovering files...")
                 files =  [
@@ -170,6 +195,7 @@ def start_acq():
                 ]
                 print("Found",len(files),"files")
                 notify_web(topic="notification", data={"message": f"Found {str(len(files))} files for import"})
+                latch_date = None
                 for f in files:
                     gfile = GuanoFile(str(f))
                     if gfile:
@@ -179,20 +205,41 @@ def start_acq():
                         is_dupe = pam_check_dupe(file=gfile)
                         print("Dupe", is_dupe)
                         if not is_dupe:
-                            subprocess.run(["ffmpeg","-i",str(f),"-f","segment","-segment_time","15","-c","copy",f"{str(work_path)}/slice_%06d.wav"], check=True)
+                            #new var to read from SD card once.. not twice..
+                            #so if backup.. copy the file local.. then use that for ffmpeg
+                            if heket_config.ARCHIVE and pam is not None and "archive" in pam and pam["archive"] == "on":
+                                #copy
+                                use_file = os.path.join(work_path, f.name)
+                                shutil.copyfile(str(f), use_file)
+                            else:
+                                use_file = str(f)
+
+                            subprocess.run(["ffmpeg","-i",use_file,"-f","segment","-segment_time","15","-c","copy",f"{str(work_path)}/slice_%06d.wav"], check=True) ###
                             converted_dt = gfile["Timestamp"].astimezone(turtlepond.dates.HOST_TZ)
+                            if latch_date is None:
+                                latch_date = converted_dt
+
+                            if heket_config.ARCHIVE and pam is not None and "archive" in pam and pam["archive"] == "on":
+                                #after slicing up the copy, move it archive
+                                #if it is to be archived
+                                archive_folder = os.path.join(ARCHIVE_PATH, str(latch_date.year), latch_date.strftime("%Y-%m-%d"))
+                                os.makedirs(archive_folder, exist_ok=True)
+                                os.replace(use_file, os.path.join(archive_folder,f.name))
+
                             for index, path in enumerate(sorted(work_path.glob("slice_*.wav"))):
                                 segment_time = converted_dt + timedelta(seconds=index * pam["segment_length"])
                                 filename = f"{str(pam['source_id'])}_{segment_time.strftime('%Y%m%d_%H%M%S')}.wav"
                                 heket_common.move_file(path, os.path.join(SOURCE_PATH, filename))
                                 pam_add_import(pam=pam,source=SOURCE_ID,file=gfile)
-#                                break
-#                        break
                     else:
                         print(f, "doesnt have GUANO.. skipped")
                 notify_web(topic="notification", data={"message": "Completed file import"})
+                if pam is not None and "format" in pam and pam["format"] == "on":
+                    notify_web(topic="notification", data={"message": "Formatting SD card"})
+                    subprocess.run(["sudo", "/opt/heket/contrib/heket-mounter.sh", "format", str(SOURCE_ID)], check=True)
             finally:
                 subprocess.run(["sudo", "/opt/heket/contrib/heket-mounter.sh", "umount", str(SOURCE_ID)], check=True)
+                notify_status("ready")
                 pass
         else:
             return None
@@ -327,7 +374,6 @@ def main():
                 heket_common.kill_proc(acq)
 
             time.sleep(sleep_time)
-            print("Done with sleep")
 
     except Exception as e:
         print(f"An unexpected error occurred: {e}")

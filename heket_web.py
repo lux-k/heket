@@ -1,3 +1,6 @@
+# Copyright (c) 2026 Kevin Lux
+# SPDX-License-Identifier: AGPL-3.0-only
+
 import threading
 from flask import Flask, send_file, send_from_directory, request, redirect, url_for, flash, get_flashed_messages, session, Response, abort
 import time
@@ -23,11 +26,13 @@ from urllib.parse import urlencode
 import requests
 import queue
 import turtlepond.dates
+import turtlepond.storage
 import tarfile
 import re
 import heket_audio_source
 import turtlepond.html
 import sys
+import jmespath
 
 LABEL_CANDS = []
 CUSTOM_MODELS = []
@@ -36,6 +41,7 @@ ALERTS_CHECKED = 0
 TRAINING = None
 NAME_CACHE = {}
 SOURCE_NAMES = {}
+STATUS_SOURCES = {}
 
 PAM_DEV = None
 SSE_MSG = None
@@ -84,6 +90,32 @@ def sharing_ok():
         return False
 
     return True
+
+def load_status_sources():
+    global STATUS_SOURCES
+
+    conn = get_db()
+    cur = conn.cursor()
+    cur.execute("""select source_id, name from sources where enabled = ? and type in ('ext')""", [1])
+    #cur.execute("""select source_id, name from sources where enabled = ? and type in ('ext')""", [0])
+    
+    idx = {}
+    try:
+        response = requests.get("http://localhost:4999/acquire_status")
+        res = response.json()
+        for r in res:
+            idx[ r["source_id"] ] = r["status"]
+    except:
+        pass
+
+    STATUS_SOURCES = {}
+
+    rows = cur.fetchall()
+    for r in rows:
+        status = "unknown"
+        if r[0] in idx:
+            status = idx[r[0]]
+        STATUS_SOURCES[r[0]] = {"name": r[1], "status": status}
 
 def get_db():
     return heket_common.get_db()
@@ -140,6 +172,7 @@ def update_alerts():
 update_labels()
 update_models()
 update_source_names()
+load_status_sources()
 print("Labels: ", LABEL_CANDS)
 print("Models: ", CUSTOM_MODELS)
 
@@ -151,15 +184,20 @@ app.secret_key = "super secret key"
 def make_page(title = "Home", content = ""):
     global ALERTS
     global MESSAGING
+    global STATUS_SOURCES
     update_alerts()
     html = f"<html><head><title>Heket v{heket_config.VERSION:.2f}: {title}</title>"
     html += """
-<link rel="stylesheet" href="web_assets/style.css">
+<!--
+Copyright (c) 2026 Kevin Lux
+SPDX-License-Identifier: AGPL-3.0-only
+-->
+<link rel="stylesheet" href="/web_assets/style.css">
 <link rel="apple-touch-icon" sizes="180x180" href="/web_assets/icons/apple-touch-icon.png">
 <link rel="icon" type="image/png" sizes="32x32" href="/web_assets/icons/favicon-32x32.png">
 <link rel="icon" type="image/png" sizes="16x16" href="/web_assets/icons/favicon-16x16.png">
 <link rel="manifest" href="/web_assets/icons/site.webmanifest">
-<script src="/web_assets/heket.js" defer></script>'
+<script src="/web_assets/heket.js" defer></script>
 </head><body>
 <div id="spectrogram-preview">
     <div id="spectrogram-area">
@@ -200,6 +238,37 @@ def make_page(title = "Home", content = ""):
     </center>
     </form>
 </dialog>
+<dialog id="source_info_dialog">
+    <h2>Source</h2>
+    <ul>
+    Name: <span id="source_info_name"></span><br>
+    Type: <span id="source_info_type"></span>
+    </ul>
+
+    <h2>Add Record</h2>
+    <ul>
+    Record Type: <select id="source_info_new_record_select" onchange="source_info_change_record(this.value)"></select>
+    </ul>
+
+    <h2>Current Records</h2>
+    <ul><div id="source_info_records_form"></div></ul>
+
+    <center><button type="button" onclick="this.closest('dialog').close()">Close</button></center>
+</dialog>
+<dialog id="record_dialog">
+    <h2><span id="record_form_action"</span> Record</h2>
+
+    <input type="hidden" id="record_form_source_id">
+    <input type="hidden" id="record_form_record_def_id">
+    <input type="hidden" id="record_form_record_id">
+
+    <div id="record_form"></div>
+    <br>
+    <button type="button" id="source_info_new_record">Save</button>  <button type="button" onclick="this.closest('dialog').close()">Cancel</button>
+    </ul>
+</dialog>
+
+
 """    
     messages = get_flashed_messages()
     messages[:0] = ALERTS
@@ -214,13 +283,20 @@ def make_page(title = "Home", content = ""):
         html += " style=\"display: none\">"
     html += "</div>"
         
-    html += "<div class=\"floater\"><button id=\"frog-calling-button\" style=\"height: 60px; background: var(--heket-light-gold); line-height: 1.5;\">&#128056;<br>Frog Calling</button></div>"
+    html += "<div class=\"frog_floater\"><button id=\"frog-calling-button\" style=\"height: 60px; background: var(--heket-light-gold)\">&#128056;<br>Frog Calling</button></div>"
+
+    if len(STATUS_SOURCES) > 0:
+        html += "<div class=\"status_floater\">"
+        for r in STATUS_SOURCES:
+            html += f"<div id=\"source-status-{r}\" class=\"status-item {STATUS_SOURCES[r]['status']}\"><span class=\"status-dot\"></span><span>{STATUS_SOURCES[r]['name']}</span></div>"
+        html += "</div>"
+
     url = url_for("index")
     html +="<div style=\"width: 100%; margin-bottom: 20px; text-align: center;\">"
     html += f"<a href=\"{ url }\"><img src=\"/web_assets/heket_logo_small.png\"></a><div id=\"last-heard\"></div></div><br>"
     html += content
     html += "<br><center><div style=\"width: 100%; margin-bottom: 20px;\">"
-    html += f"Heket v{heket_config.VERSION:.2f} by <a href=\"mailto:kevin@turtlepond.us\">Kevin Lux</a>; Settings <a href=\"setup\">&#x2699;</a>; Github <a href=\"{heket_config.GITHUB_REPO}\"><img height=\"15\" width=\"15\" src=\"web_assets/github.svg\"></a>; <a href=\"https://turtlepond.us\">TurtlePond.us</a><br>"
+    html += f"Heket v{heket_config.VERSION:.2f} by <a href=\"mailto:kevin@turtlepond.us\">Kevin Lux</a>; Settings <a href=\"setup\">&#x2699;</a>; <a href=\"https://www.gnu.org/licenses/agpl-3.0.txt\">AGPLv3</a>; Github <a href=\"{heket_config.GITHUB_REPO}\"><img height=\"15\" width=\"15\" src=\"/web_assets/github.svg\"></a>; <a href=\"https://turtlepond.us\">TurtlePond.us</a><br>"
     html += "</div></center>"
     html += """
 <script>
@@ -338,7 +414,7 @@ def make_label_form(rec=None, file=None, route=None, source_id=0):
 #        html += make_label_select()
  #       html += "<button type=\"submit\">Label</button>"
  #       html += "</form>"
-        html += "🎤 " + source_id_to_name(source_id)
+        html += "🎤" + f"<span style=\"cursor: pointer;\" onclick=\"showSourceDialog({source_id})\">{source_id_to_name(source_id)}</span> "
     else:
         html += "<br>Recording not found."
     return html
@@ -404,7 +480,7 @@ def label_to_name( label ):
     else:
         return ret_val
         
-def make_detection_infoline( id, recorded, file, curated, weather, route=None, slices=None, slice_filter=None ):
+def make_detection_infoline( id, recorded, file, curated, weather, route=None, slices=None, slice_filter=None, interesting=None):
     html = ""
     extra=""
     if route is not None:
@@ -444,15 +520,20 @@ def make_detection_infoline( id, recorded, file, curated, weather, route=None, s
 #    if route is not None:
 #        html += f"<input type=\"hidden\" name=\"route\" value=\"{route}\">"
 #    html += "</form> "
+
     if training:
         html += "<abbr title=\"Included in training\">&#9989;</abbr> "
+
+    if interesting is not None:
+        html += f"<abbr title=\"Interesting score\">🔍</abbr> {interesting['score']:.2f} "
+
     return html
 
-def make_detection( id, recorded, file, curated, source_id=0, weather=None, route=None, slices=None, slice_filter=None ):
+def make_detection( id, recorded, file, curated, source_id=0, weather=None, route=None, slices=None, slice_filter=None, interesting=None):
     html = ""
     if weather is not None and weather["temp_c"] is None:
         weather = None
-    html += make_detection_infoline(id=id, recorded=recorded, file=file, slices=slices, curated=curated, weather=weather, route=route, slice_filter=slice_filter)
+    html += make_detection_infoline(id=id, recorded=recorded, file=file, slices=slices, curated=curated, weather=weather, route=route, slice_filter=slice_filter,interesting=interesting)
     html += "<div style=\"display:flex; align-items:center; gap:10px; line-height:1;\">"
     html += make_label_form( rec=id, file=file, route=route, source_id=source_id )
     html += "</div>"
@@ -462,7 +543,7 @@ def make_detection( id, recorded, file, curated, source_id=0, weather=None, rout
 def index():
     global SOURCE_NAMES
     if len(SOURCE_NAMES) == 0:
-        return redirect(url_for("setup"))
+        return redirect(url_for("setup_page"))
     check_training()
     
     conn = get_db()
@@ -474,6 +555,7 @@ def index():
     frog_page = int(args_session_default("fp", 1))
     iffy_page = int(args_session_default("ip", 1))
     bout_page = int(args_session_default("bp", 1))
+    inte_page = int(args_session_default("ipp", 1))
 
     cur.execute(f"""
         SELECT COUNT(*)
@@ -597,7 +679,7 @@ LIMIT ? OFFSET ?""", [heket_config.CONF_STRONG, 1, limit, (frog_page - 1) * limi
         html += f"<i>none</i>"
     else:
         for r in rows:
-            html += f"<a href=\"class_review?class={r[0]}\">{label_to_name(r[0])}</a> — {r[1]}<br>"    
+            html += f"<a href=\"class_review?class={r[0]}\">{label_to_name(r[0])}</a> — {r[1]:,}<br>"    
 
     html += "</ul>"
     html += "<h1>Non-Target Detections</h1><ul>"
@@ -619,7 +701,7 @@ LIMIT ? OFFSET ?""", [heket_config.CONF_STRONG, 1, limit, (frog_page - 1) * limi
         html += "<div style=\"width: fit-content; overflow-y: auto; height: 200px; padding-right: 10px;\">"
 
         for r in rows:
-            html += f"<li><a href=\"class_review?class={r[0]}\">{label_to_name(r[0])}</a> — {r[1]}</li>"    
+            html += f"<li><a href=\"class_review?class={r[0]}\">{label_to_name(r[0])}</a> — {r[1]:,}</li>"    
 
         html += "</div>"
     html += "</div>"
@@ -666,7 +748,51 @@ LIMIT ? OFFSET ?""", [heket_config.CONF_STRONG, 1, limit, (frog_page - 1) * limi
     html += "<li style=\"list-style-type: none;\">" + paginate("index", "ip", iffy_page, max_page) + "</li>"
     html += "</ul>"
     html += "</div>"
-    
+
+
+    html += "<div class=\"maincard\">"
+    html += "<h1>Interesting Detections</h1><ul>"
+
+    cur.execute(f"""
+        SELECT COUNT(*)
+        FROM detections d inner join interestingness i on d.id = i.detection_id 
+        WHERE EXISTS (
+            SELECT 1
+            FROM detection_slices ds
+            WHERE ds.detection_id = d.id and ds.labeled is null
+            AND ds.confidence <= ? and ds.labeled is null
+        )        
+    """,[heket_config.CONF_IFFY_MAX])
+    max_page = math.ceil( cur.fetchall()[0][0] / limit )
+
+    cur.execute("""SELECT
+        d.id, d.recorded_ts, d.file, d.curated, w.temp_c, w.humidity, w.pressure_mb,  w.rain_rate_mm, s.source_id, i.score, i.method, i.version
+        FROM detections d inner join interestingness i on d.id = i.detection_id LEFT JOIN weather w
+        ON d.weather_id = w.weather_id
+        join sources s
+            on d.source_id = s.source_id
+        WHERE EXISTS (
+            SELECT 1
+            FROM detection_slices ds
+            WHERE ds.detection_id = d.id and ds.labeled is null
+            AND ds.confidence <= ? and ds.labeled is null
+        )
+        ORDER BY i.score DESC
+        LIMIT ? OFFSET ?""", [heket_config.CONF_IFFY_MAX, limit, (inte_page - 1) * limit])
+
+    rows = cur.fetchall()
+    for r in rows:
+        weather = {"temp_c": r[4], "humidity": r[5], "pressure_mb": r[6], "rain_rate_mm": r[7]}
+        html += f"<li>"
+        html += make_detection(id = r[0], recorded = turtlepond.dates.epoch_to_local(r[1]), file = r[2], curated = r[3], weather=weather, source_id=r[8], interesting={"score": r[9], "method": r[10], "version": r[11]},
+                                slices=detection_get_slices(r[0]), slice_filter=lambda d: d["confidence"] >= heket_config.CONF_IFFY_MIN and d["confidence"] <= heket_config.CONF_IFFY_MAX)
+        html += "</li>"
+        html += "<br>"
+
+    html += "<li style=\"list-style-type: none;\">" + paginate("index", "ipp", inte_page, max_page) + "</li>"
+    html += "</ul>"
+    html += "</div>"
+
     html += "<div class=\"maincard\">"
 
     cur.execute(f"""SELECT id, recorded from reviews order by id desc""")
@@ -760,6 +886,148 @@ def detection_slices_get(detectionId):
     result = {"duration": rows[0][0], "slices": results}
 
     return result
+
+@app.route("/api/record_definition/<rec_def_id>", methods=["PATCH"])
+def record_definitions_update(rec_def_id):
+    rec_def_id = int(rec_def_id)
+    data = request.get_json()
+    #print(data)
+    conn = get_db()
+    cur = conn.cursor()
+
+    cur.execute("""update record_definitions set active = ? where record_def_id = ?""",[data["active"], rec_def_id])
+    conn.commit()
+
+    return {}
+
+@app.route("/api/record_definition/<rec_def_id>", methods=["GET"])
+def record_definitions_get(rec_def_id):
+    rec_def_id = int(rec_def_id)
+    conn = get_db()
+    cur = conn.cursor()
+
+    cur.execute("""SELECT record_def_id, name, definition from record_definitions where record_def_id = ?""",[rec_def_id])
+    row = cur.fetchone()
+
+    res = {}
+    if row is not None:
+        res = {"record_def_id": row[0], "name": row[1], "definition": json.loads(row[2])}
+
+    #print(res)
+    return res
+
+@app.route("/api/record/<recordId>", methods=["GET"])
+def record_get(recordId):
+    rec_def_id = int(recordId)
+    conn = get_db()
+    cur = conn.cursor()
+
+    cur.execute("""SELECT d.record_def_id, d.name, d.definition, r.data from record_definitions d inner join records r on d.record_def_id = r.record_def_id and r.record_id = ?""",[recordId])
+    row = cur.fetchone()
+
+    res = {}
+    if row is not None:
+        res = {"record_id": recordId, "record": {"definition": json.loads(row[2]), "definition_id": row[0]}, "data": json.loads(row[3])}
+
+    #print("res is", res)
+    return res
+
+@app.route("/api/record", methods=["POST"])
+def record_create():
+    data = request.get_json()
+
+    sourceId = None
+    record_def_id = None
+    record_id = None
+
+    sourceId = data["source_id"]
+    record_def_id = data["record_definition_id"]
+    record_id = data["record_id"]
+
+#    print(sourceId, record_def_id, data)
+
+    conn = get_db()
+    cur = conn.cursor()
+
+    if record_id is not None:
+        cur.execute("""update records set modified_ts = ?, data=? where record_id = ?""",[turtlepond.dates.get_epoch(),json.dumps(data["record"]),record_id])
+    else:
+        cur.execute("""insert into records (record_def_id, source_id, created_ts, observed_ts, data) values (?,?,?,?,?)""",[record_def_id,sourceId,turtlepond.dates.get_epoch(),turtlepond.dates.get_epoch(),json.dumps(data["record"])])
+        record_id = cur.lastrowid
+    conn.commit()
+
+    return {"record_id": record_id}
+
+@app.route("/api/records", methods=["GET"])
+def records_get():
+    sourceId = request.args.get("source_id", default=None, type=int)
+
+    conn = get_db()
+    cur = conn.cursor()
+
+    sql = "select r.created_ts, r.data, r.record_id, d.jmes_succinct, d.name from records r inner join record_definitions d on r.record_def_id = d.record_def_id where "
+    if sourceId is None:
+        sql += "source_id is null"
+        cur.execute(sql)
+    else:
+        sql += "source_id = ?"
+        cur.execute(sql, [sourceId])
+    
+    res = []
+    for r in cur.fetchall():
+        res.append( {"created_ts": r[0], "created_datetime": turtlepond.dates.epoch_to_local(r[0]), "line": jmespath.search(r[3], json.loads(r[1])), "record_id": r[2], "name": r[4]})
+
+    return res
+
+@app.route("/api/record/<recordId>", methods=["DELETE"])
+def record_delete(recordId):
+    recordId = int(recordId)
+
+    conn = get_db()
+    cur = conn.cursor()
+
+    cur.execute("""delete from records where record_id = ?""", [recordId])
+    conn.commit()
+
+    return {}
+
+@app.route("/api/heket", methods=["GET"])
+def heket_get():
+    conn = get_db()
+    cur = conn.cursor()
+
+    res = {}
+    cur.execute("""SELECT record_def_id, name from record_definitions where active = ? and scope = ?""", [1,"heket"])
+    rows = cur.fetchall()
+    records = []
+    for r in rows:
+        records.append({"record_def_id": r[0], "name": r[1]})
+    res["record_types"] = records
+
+    return res
+
+@app.route("/api/sources/<sourceId>", methods=["GET"])
+def sources_get(sourceId):
+    sourceId = int(sourceId)
+    conn = get_db()
+    cur = conn.cursor()
+
+    cur.execute("""SELECT source_id, name, type from sources where source_id = ?""",[sourceId])
+    row = cur.fetchone()
+
+    res = {}
+    if row is not None:
+        res = {"source_id": row[0], "name": row[1], "type": row[2]}
+
+        # todo: change me out
+        cur.execute("""SELECT record_def_id, name from record_definitions where active = ? and scope = ?""", [1,"source"])
+        rows = cur.fetchall()
+        records = []
+        for r in rows:
+            records.append({"record_def_id": r[0], "name": r[1]})
+        res["record_types"] = records
+
+    return res
 
 @app.route("/api/detections/<detectionId>/slice/<sliceId>", methods=["PATCH"])
 def detection_slices_update(detectionId,sliceId):
@@ -1421,6 +1689,22 @@ def class_review():
     conn = get_db()
     cur = conn.cursor()
 
+    cur.execute("""SELECT
+    COUNT(DISTINCT ds.detection_id) AS detection_count
+    FROM detection_slices ds where COALESCE(ds.labeled, ds.prediction) = ?""",[review_class])
+    detections = cur.fetchone()[0]
+
+    cur.execute("""SELECT
+    COUNT(DISTINCT ds.detection_id) AS labeled_count
+    FROM detection_slices ds where ds.labeled = ?""",[review_class])
+    labeled = cur.fetchone()[0]
+
+    try:
+        with os.scandir(heket_common.specs_to_directory(base_folder=os.path.join(heket_config.LABELED_DIR, "../", "contrib"), label=review_class, duration=heket_config.SLICE_TIME)) as entries:
+            contrib = sum(1 for entry in entries if entry.is_file())
+    except Exception:
+        contrib = 0
+
     cur.execute("select class_id, label_name, latin_name, common_name, notes, target from class_metadata where label_name = ?", [review_class])
     rows = cur.fetchall()
     
@@ -1436,6 +1720,7 @@ def class_review():
     html += "<fieldset class=\"collapsible collapsed\" style=\"width: 600px\"><legend>Class Specifics</legend><div class=\"fieldset-content\"><form method=\"POST\" action=\"class_save\">"
     html += f"<input type=\"hidden\" name=\"class_id\" value=\"{vals['id']}\">"
     html += f"<input type=\"hidden\" name=\"route\" value=\"{request.full_path}\">"
+    html += f"Detections: {detections:,}<br>Labeled: {labeled:,}<br>Contributed: {contrib:,}<br><br>"
     html += f"Target class: <input type=\"checkbox\" name=\"target\" {'checked' if vals['target'] == 1 else ''} value=\"target\"><br><br>"
     html += f"Label Name:<br><input readonly name=\"label_name\" value=\"{review_class}\"><br><br>"
     html += f"Latin Name:<br><input name=\"latin_name\" value=\"{ vals['latin_name'] if vals['latin_name'] else ''}\"><br><br>"
@@ -1644,16 +1929,43 @@ def spectrogram(id):
         return send_from_directory("web_assets", "unavailable.png")
 
 @app.route("/setup", methods=["GET"])
-def setup():
+def setup_page():
+    return setup()
+
+def setup(values=None,errors=None):
     global CAPS
     global EXTERNS
 
     long_size = 60
     html = ""
     html += "<h1>Setup Heket</h1>"
-    html += "<ul><h2>Configuration Values</h2>"
+
+    html += """<div class="setup-tabs">
+    <button type="button" id="btn-general" class="active"
+        onclick="showSetupTab('general')">General</button>
+
+    <button type="button" id="btn-sources"
+        onclick="showSetupTab('sources')">Audio Sources</button>
+
+    <button type="button" id="btn-storage"
+        onclick="showSetupTab('storage')">Storage</button>
+
+    <button type="button" id="btn-records"
+        onclick="showSetupTab('records')">Records</button>
+
+    <button type="button" id="btn-integrations"
+        onclick="showSetupTab('integrations')">TurtlePond.us</button>
+
+    <button type="button" id="btn-maintenance"
+        onclick="showSetupTab('maintenance')">Maintenance</button>
+    </div>
+    
+    """
+
+    html += "<div class=\"setup-pane\" id=\"tab-general\"><ul>"
+    html += "<h2>Configuration Values</h2>"
     html += "<form action=\"setup_save\" method=\"POST\">"
-    html += "<table><tr><th>Parameter</th><th>Value</th></tr>"
+    html += "<table>"
     html += f"<tr><td>Model Sophisication:</td><td><select name=\"MODEL_LEVEL\">"
     for h in heket_config.MODEL_TYPES:
         html += "<option"
@@ -1681,15 +1993,16 @@ def setup():
     html += f"<tr><td>Notification Provider:</td><td><input name=\"NOTIFICATION_PROVIDER\" size=\"{long_size}\" value=\"{heket_config.NOTIFICATION_PROVIDER}\"></td></tr>"
     html += f"<tr><td>Bout Miniumum Detections:</td><td><input name=\"BOUT_MIN_CLIPS\" size=\"5\" value=\"{heket_config.BOUT_MIN_CLIPS}\"></td></tr>"
     html += f"<tr><td>Bout Maximum Silence (s):</td><td><input name=\"BOUT_MAX_SILENT\" size=\"5\" value=\"{heket_config.BOUT_MAX_SILENT}\"></td></tr>"
+    html += f"<tr><td>Archive:</td><td><input type=\"checkbox\" name=\"ARCHIVE\" value=\"on\" {'checked' if heket_config.ARCHIVE else ''}></td></tr>"
     html += "</table><br>"
     html += "<button type=\"submit\">Save</button>"
-    html += "</form><br>"
+    html += "</form>"
+    html += "</ul></div>"
 
+    html += "<div class=\"setup-pane\" id=\"tab-sources\"><ul>"
     html += "<h2>Audio Sources</h2>"
     options = []
     divs = ""
-    values = {}
-    errors = {}
     js = ""
 
     conn = get_db()
@@ -1726,13 +2039,54 @@ def setup():
 
     html += "<br><button type=\"submit\">Update</button><br><br>"
     html += "</form>"
+    html += "</ul></div>"
 
+    html += "<div class=\"setup-pane\" id=\"tab-records\"><ul>"
+    html += "<h2>Current Record Definitions</h2>"
+    cur.execute("select name, version, active, record_def_id, scope from record_definitions")
+    html += "<ul>"
+    for r in cur.fetchall():
+        html += f"<a href=\"/setup\" onclick=\"toggleRecordDefinition({r[3]}, "
+        if r[2]:
+            html += "'off')\">🟢 "
+        else:
+            html += "'on')\">🔴 "
+        html += "</a>"
+        html += f"{r[0]} v{r[1]} ({r[4]})<br>"
+    html += "</ul>"
+    html += "<h2>Upload New Record Definition</h2>"
+    html += "<form action=\"/record_definition\" method=\"post\" enctype=\"multipart/form-data\">"
+    html += "<input type=\"file\" name=\"file\" accept=\".json\">"
+    html += "<button type=\"submit\">Upload</button>"
+    html += "</form>"
+    html += """
+    <h2>Add Record</h2>
+    <ul>
+    Record Type: <select id="heket_new_record_select" onchange="source_info_change_record(this.value)"></select>
+    </ul>
+
+    <h2>Current Records</h2>
+    <ul><div id="heket_records_form"></div></ul>
+    """
+    html += "</ul></div>"
+
+    html += "<div class=\"setup-pane\" id=\"tab-storage\"><ul>"
+    if values is None:
+        values = dict(heket_config.STORAGE_CFG[heket_config.STORAGE_BACKEND])
+        values["backend"] = heket_config.STORAGE_BACKEND
+        values["rclone"] = heket_config.STORAGE_RCLONE
+    html += setup_storage_form(values=values, errors=errors)
+    html += "</div>"
+
+    html += "<div class=\"setup-pane\" id=\"tab-maintenance\"><ul>"
     html += "<h2>Update</h2>"
     html += "<form action=\"update\" method=\"POST\">"
     html += "<button type=\"submit\">Check for updates</button>"
     html += "</form><br>"
+    html += "</ul></div>"
 
     if EXTERNS:
+        html += "<div class=\"setup-pane\" id=\"tab-integrations\"><ul>"
         html += "<h2>Link to TurtlePond.us</h2>Linking lets Heket download starter audio clips and contribute recordings to the shared corpus."
         html += " It also enables integrations with services such as iNaturalist.<br>No complicated registration required.<br><br>"
         ok = False
@@ -1757,11 +2111,54 @@ def setup():
         if ok:
             html += "<br><br><form style=\"display: inline\" method=\"POST\" action=\"turtlepond_manage\" target=\"_blank\"><button type=\"submit\">Manage Integrations</button></form>"
             html += "  <form style=\"display: inline\" method=\"POST\" action=\"turtlepond_clips\"><button type=\"submit\">Download Clip Packs</button></form>"
-            
-    html += "</ul>"
+
+        html += "</ul></div>"
+
+    html += """
+        <script>
+    document.addEventListener('DOMContentLoaded', () => {
+    const name = sessionStorage.getItem('heket-setup-tab') || 'general';
+
+    showSetupTab(
+        document.getElementById(`tab-${name}`) ? name : 'general'
+    );
+    });
+    </script>"""
+
 
     return make_page(title = "Setup", content = html)
 
+@app.route("/record_definition", methods=["POST"])
+def record_definition():
+    try:
+        if 'file' not in request.files:
+            flash('No file part')
+            return redirect(request.url)
+        file = request.files['file']    
+        file = json.loads(file.read())
+
+        conn = get_db()
+        cur = conn.cursor()
+        print(file)
+        cur.execute(f"""select record_def_id from record_definitions where name = ? and version = ?""", [file["record_definition"]["title"],file["metadata"]["version"]])
+        row = cur.fetchone()
+        print("Found row", row)
+        if row is None:
+            print("Definition is not present; import")
+            cur.execute("update record_definitions set active = ? where name = ?", [0,file["record_definition"]["title"]])
+            cur.execute("insert into record_definitions (name, version, definition, created_ts, active, scope, jmes_succinct) values (?,?,?,?,?,?,?)",
+                        [file["record_definition"]["title"],file["metadata"]["version"],json.dumps(file["record_definition"]),turtlepond.dates.get_epoch(),
+                         1,file["metadata"]["scope"],file["summary_strings"]["observation"]  ])
+            print(file["summary_strings"]["observation"])
+            conn.commit()
+            flash("Record definition imported")
+        else:
+            flash("Ignoring duplicate record definition")
+    except:
+        flash("Error importing record definition")
+
+    return redirect(url_for("setup_page"))
+    
 @app.route("/api/source/<source_id>", methods=["GET"])
 def audio_source_get(source_id):
     id = int(source_id)
@@ -1803,10 +2200,11 @@ def audio_source_update():
     conn.commit()
 
     update_source_names()
+    load_status_sources()
 
     flash("Updated sources")
     signal_pipeline()
-    return redirect(url_for("setup"))
+    return redirect(url_for("setup_page"))
 
 @app.route("/update", methods=["POST","GET"])
 def update():
@@ -1993,6 +2391,11 @@ def setup_save():
     notif_prov = request.form["NOTIFICATION_PROVIDER"]
     bout_clips = request.form["BOUT_MIN_CLIPS"]
     bout_silence = request.form["BOUT_MAX_SILENT"]
+
+    if "ARCHIVE" in request.form and request.form["ARCHIVE"] == "on":
+        archive = True
+    else:
+        archive = False
     
     heket_config.save_config_value("HEKET_CONF_STRONG",conf_strong)
     heket_config.save_config_value("HEKET_CONF_IFFY_MIN",iffy_min)
@@ -2006,6 +2409,7 @@ def setup_save():
     heket_config.save_config_value("HEKET_NOTIFICATION_PROVIDER", notif_prov)
     heket_config.save_config_value("HEKET_BOUT_MIN_CLIPS", bout_clips)
     heket_config.save_config_value("HEKET_BOUT_MAX_SILENT", bout_silence)
+    heket_config.save_config_value("HEKET_ARCHIVE", str(archive))
     
     signal_pipeline()
     heket_config.reload()
@@ -2395,6 +2799,13 @@ def classifier_message():
         simple_notify(req["data"]["message"])
     elif req["topic"] == "update_source_names":
         update_source_names()
+    elif req["topic"] == "source_state":
+        print("Got source state")
+        data = req["data"]
+        global STATUS_SOURCES
+        if data['source_id'] in STATUS_SOURCES:
+            STATUS_SOURCES[data['source_id']]["status"] = data['status']
+        publish(f"event: source_state\ndata: {json.dumps({'source_id': data['source_id'], 'status': data['status']})}\n\n")
 
     return json.dumps({"result": "ok"}), 200
 
@@ -2518,6 +2929,64 @@ def obs_label():
         return redirect(url_for("index"))
     else:
         return redirect(route)
+
+def setup_storage_form(values={}, errors={}):
+    html = ""
+    html += "<h2>Storage Setup</h2>"
+    html += "<div class=\"config-form\">"
+    html += f"<form action=\"{ url_for('storage_save') }\" method=\"POST\">"
+    
+    options = []
+    divs = ""
+    for key, value in turtlepond.storage.types().items():
+        options.append( {"name": value["name"], "value": key} )
+        divs += f"<div id=\"storage_{key}_div\">" + turtlepond.html.render_fields(turtlepond.storage.configuration(key),values,errors) + "</div>"
+
+    html += turtlepond.html.render_fields(  {           "backend": {
+                "type": "select",
+                "label": "Backend",
+                "required": True,
+                "options": options,
+                "onchange": "switchStorageBackend();"
+            }}, values, errors) + divs
+
+    html += turtlepond.html.render_fields(  {           "rclone": {
+                "type": "text",
+                "label": "Rclone Options",
+                "required": False,
+            }}, values, errors)
+    
+    html += f'<script>function switchStorageBackend() {{ const type = document.getElementById("backend").value; document.getElementById("storage_fs_div").hidden = type !== "fs";  document.getElementById("storage_s3_div").hidden = type !== "s3" }} switchStorageBackend()</script>'
+    html += "<br><button type=\"submit\">Update</button>"
+    html += "</form></div>"
+    return html
+
+@app.route("/storage_save", methods=["POST"])
+def storage_save():
+    input_vals = request.form.to_dict()
+    
+    if request.form["backend"] == heket_config.STORAGE_BACKEND:
+        for name, field in turtlepond.storage.configuration(request.form["backend"]).items():
+            if (
+                field["type"] == "password"
+                and not input_vals.get(name)
+                and name in heket_config.STORAGE_CFG[ request.form["backend"] ]
+            ):
+                input_vals[name] = heket_config.STORAGE_CFG[ request.form["backend"] ][name]
+                
+    values, errors = turtlepond.html.validate_fields(fields=turtlepond.storage.configuration(request.form["backend"]), values=input_vals)
+    
+    if errors:
+        values["backend"] = input_vals["backend"]
+        return setup(values,errors)
+    else:
+        conf = {request.form["backend"]: values}
+        flash("Storage configuration saved")
+        heket_config.save_config_value('HEKET_STORAGE_CFG', json.dumps(conf))
+        heket_config.save_config_value('HEKET_STORAGE_RCLONE', input_vals["rclone"])
+        heket_config.reload()
+        return redirect(url_for("setup_page"))
+
 
 if __name__ == "__main__":
     start_background_services()

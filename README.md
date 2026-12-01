@@ -275,4 +275,14 @@ TurtlePond community data and the Heket user experience, however, are currently 
 
 ## License
 
-(TBD)
+Heket is licensed under the GNU Affero General Public License, version 3 only (AGPL-3.0-only).
+
+Copyright © 2026 Kevin Lux.
+
+Heket is free and open-source software. Individuals, educational institutions, conservation organizations, and commercial entities may use, modify, and redistribute Heket subject to the terms of its license.
+
+The Heket software license does not impose licensing requirements on independently created record definitions, scientific observations, acoustic recordings, or other user-generated data merely because they are collected, stored, or processed by Heket.
+
+Third-party components retain their respective licenses.
+
+See the LICENSE file for the full license terms.

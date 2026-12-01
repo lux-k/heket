@@ -1,7 +1,11 @@
+# Copyright (c) 2026 Kevin Lux
+# SPDX-License-Identifier: AGPL-3.0-only
+
 import os
 from pathlib import Path
 from dotenv import load_dotenv, set_key, unset_key
-
+import turtlepond.storage
+import json
 VERSION = 0.26
 
 load_dotenv()
@@ -16,6 +20,7 @@ else:
 
 # you can override the defaults with this env variable
 DATA_DIR = os.getenv("HEKET_DATA_DIR", DATA_DIR)
+OVERRIDE_DIR = os.getenv("HEKET_OVERRIDE_DIR", os.path.join(DATA_DIR, "override"))
 CONFIG_FILE = os.path.join(DATA_DIR, "heket.config")
 
 LAST_MIGRATED_VERSION = None
@@ -54,6 +59,8 @@ OUT_DIR = os.path.join(REC_DIR, "processed")
 LABELED_DIR = os.path.join(REC_DIR, "labeled")
 CONTRIB_DIR = os.path.join(REC_DIR, "contrib")
 UPLOAD_DIR = os.path.join(REC_DIR, "uploads")
+ARCHIVE_DIR = os.path.join(DATA_DIR, "archive")
+ARCHIVE = False
 
 FILE_FORMAT = "%Y%m%d_%H%M%S.wav"
 MODEL_TYPES = ["mfcc_simple","mfcc_deltas","cnn_sg"]
@@ -64,6 +71,11 @@ CURRENT_STATE = "/dev/shm/heket-current.json"
 CRYPTO = None
 
 GITHUB_REPO = "https://github.com/lux-k/heket"
+
+STORAGE_BACKEND = None
+STORAGE_CFG = None
+STORAGE = None
+STORAGE_RCLONE = None
 
 def reload():
     global CONFIG_FILE
@@ -89,6 +101,13 @@ def reload():
     global RTSP_URL
     global LAT
     global LON
+
+    global STORAGE_BACKEND
+    global STORAGE_CFG
+    global STORAGE
+    global STORAGE_RCLONE
+
+    global ARCHIVE
     
     load_dotenv(CONFIG_FILE, override=True)
 
@@ -117,7 +136,14 @@ def reload():
     
     TURTLEPOND_KEY = os.getenv("HEKET_TURTLEPOND_KEY", "")
     TURTLEPOND = os.getenv("HEKET_TURTLEPOND", "https://turtlepond.us/api/")
-    
+
+    STORAGE_CFG = json.loads(os.getenv("HEKET_STORAGE_CFG", '{"fs": {"base": "' + DATA_DIR + '"}}'))
+    STORAGE_BACKEND = next(iter(STORAGE_CFG))
+    STORAGE = turtlepond.storage.create(type=STORAGE_BACKEND, configuration=STORAGE_CFG[STORAGE_BACKEND])
+    STORAGE_RCLONE = os.getenv("HEKET_STORAGE_RCLONE", "")
+
+    ARCHIVE = os.getenv("HEKET_ARCHIVE", "False").strip().lower() == "true"
+
 reload()
 
 print("Heket: Frog Call Listener", VERSION)
@@ -136,6 +162,7 @@ print("Confidence:")
 print(f"   Strong: {CONF_STRONG}")
 print(f" Iffy Min: {CONF_IFFY_MIN}")
 print(f" Iffy Max: {CONF_IFFY_MAX}")
+print(f"  Archive: {ARCHIVE}")
 
 def save_config_value(name, value):
     global CONFIG_FILE

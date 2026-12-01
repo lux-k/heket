@@ -1,4 +1,6 @@
-#MediaMTX  (docker container to broadcast an audio device to rtsp)
+# Copyright (c) 2026 Kevin Lux
+# SPDX-License-Identifier: AGPL-3.0-only
+
 import requests
 import os
 import time
@@ -19,11 +21,13 @@ import threading
 from flask import Flask, send_file, send_from_directory, request, redirect, url_for, flash, get_flashed_messages, session, Response
 import math
 import re
+import shlex
 
 # ==== CONFIG ====
 import heket_config
 import heket_common
 import heket_classifier
+import heket_dsp
 
 heket_common.migrate_versions()
 
@@ -56,6 +60,7 @@ cur = conn.cursor()
 
 # ==== LOAD MODEL ====
 model = heket_classifier.load_model_from_file(heket_config.MODEL_FILE)
+dsp = heket_dsp.create_dsp()
 
 def register_model(model):
     if model.meta_data is not None and "uuid" in model.meta_data:
@@ -126,6 +131,7 @@ def reload_config():
     #pam is exluded because they're devices created from
     #external recordings
     cur.execute("""select source_id, config, updated_ts from sources where enabled = ? and type not in ('pam')""", [1])
+    #cur.execute("""select source_id, config, updated_ts from sources where source_id = ? and type not in ('pam')""", [4])
 
     NEW_CFG = {}
 
@@ -137,6 +143,7 @@ def reload_config():
             NEW_CFG[r[0]] = json.loads(r[1])
             NEW_CFG[r[0]]["updated_ts"] = r[2]
             NEW_CFG[r[0]]["bouts"] = {}
+            NEW_CFG[r[0]]["status"] = "unknown"
 
     for s in SOURCE_CFGS:
         if s not in NEW_CFG:
@@ -150,6 +157,7 @@ def reload_config():
             #copy the process info
             NEW_CFG[s]["subprocess"] = SOURCE_CFGS[s]["subprocess"]
             NEW_CFG[s]["bouts"] = SOURCE_CFGS[s]["bouts"]
+            NEW_CFG[s]["status"] = SOURCE_CFGS[s]["status"]
             if SOURCE_CFGS[s]["updated_ts"] != NEW_CFG[s]["updated_ts"]:
                 #but an update occurred... terminate it.
                 print("Terminate acq source", s)
@@ -208,12 +216,21 @@ def process_file(path):
             features = model.extract_features_from_audio(audio_slice, sr)
             prediction, confidence = model.predict(features)
 
+            #for slices with low confidence... see if they are "interesting"
+            #it's a model specific test for things that don't seem to fit other things but nonetheless
+            #may be important
+            if confidence <= heket_config.CONF_IFFY_MAX:
+                interesting = dsp.calculate_interestingness(audio_slice=audio_slice,sr=sr)
+            else:
+                interesting = None
+
             results.append({
                 "offset": start_sample / sr,
                 "duration": round(librosa.get_duration(y=audio_slice, sr=sr),2), #was model.slice_time but
                 "duration": model.slice_time, 
                 "prediction": prediction,
-                "confidence": confidence
+                "confidence": confidence,
+                "interesting": interesting
             })
 
 
@@ -232,12 +249,22 @@ def process_file(path):
                          [turtlepond.dates.datetime_to_epoch(ts), turtlepond.dates.get_epoch(), prediction, confidence, os.path.basename(path), weather_id, round(librosa.get_duration(y=y, sr=sr),2), sr, MODEL_ID, source_id])
             detection_id = cur.lastrowid
 
+            interesting = None
             for res in results:
-
-                bout_id = bout_get(source_id=source_id,label=prediction,detection_id=detection_id,confidence=confidence)
+                bout_id = bout_get(source_id=source_id,label=prediction,detection_id=detection_id,confidence=res["confidence"])
                 cur.execute("""INSERT INTO detection_slices (detection_id, offset, duration, prediction, confidence, bout_id) VALUES (?, ?, ?, ?, ?,?)""",
                             [detection_id, res["offset"], res["duration"], res["prediction"], res["confidence"], bout_id])
                 bout_notate(source_id=source_id, label=res["prediction"],confidence=res["confidence"],detection_id=detection_id)
+
+                if "interesting" in res and interesting is None:
+                    interesting = res["interesting"]
+                elif "interesting" in res and interesting is not None and res["interesting"]["score"] > interesting["score"]:
+                    interesting["score"] = res["interesting"]["score"]
+
+            if interesting is not None:
+                cur.execute("insert into interestingness (detection_id, method, version, score, calculated_ts) values (?,?,?,?,?)",
+                             [detection_id, interesting["method"], interesting["version"], interesting["score"],turtlepond.dates.get_epoch()])
+                print("Added interesting score of ", interesting)
 
             conn.commit()
 
@@ -471,6 +498,23 @@ def start_acquisition(source):
                 sys.executable, "heket_acquire.py", str(source),
             ])
 
+def start_archive():
+    if heket_config.ARCHIVE:
+        env = {"RCLONE_CONFIG": "/dev/null", "PATH": os.environ.get("PATH",""), "HOME": os.environ.get("HOME","")}
+        env.update(heket_config.STORAGE.rclone_env(remote_name='HEKET'))
+
+        return subprocess.Popen(
+            [
+                "rclone", "move", heket_config.ARCHIVE_DIR, env.get("REMOTE"),
+                "--stats", "1m", "--stats-one-line", "--log-level", "INFO",
+                *shlex.split(heket_config.STORAGE_RCLONE or "")
+            ],
+            env=env,
+        )      
+    else:
+        print("Archive disabled.")
+        return None
+    
 # ==== MAIN LOOP ====
 def main():
     global reload_flag
@@ -491,6 +535,9 @@ def main():
 
         print("Starting web...")
         web = start_web()
+
+        print("Starting archive...")
+        archive = start_archive()
 
         try:
             while True:
@@ -529,9 +576,17 @@ def main():
                 if reload_flag:
                     reload_config()
 
+                if not heket_config.ARCHIVE and archive is not None:
+                    #if the user disables archiving and it's running, kill it
+                    heket_common.kill_proc(archive)
+
                 if time.time() > maintenance_time:
                     do_maintenance()
                     maintenance_time = time.time() + maintenance_offset
+
+                    if archive is None or archive.poll() is not None:
+                        # if there is no process or it exited, kick it off
+                        archive = start_archive()
 
                 time.sleep(sleep_time)
         except Exception as e:
@@ -547,6 +602,7 @@ def main():
                     heket_common.kill_proc( SOURCE_CFGS[source]["subprocess"] )
 
             heket_common.kill_proc(web)
+            heket_common.kill_proc(archive)
 
             loop = False
 
@@ -567,6 +623,24 @@ def api_reload_config():
 @app.route("/reload_targets", methods=["POST"])
 def api_reload_targets():
     return json.dumps(do_api_call("reload_targets"))
+
+@app.route("/acquire_status", methods=["GET"])
+def acquire_status_get():
+    global SOURCE_CFGS
+    res = []
+
+    for r in SOURCE_CFGS:
+        res.append( {"source_id": r, "status": SOURCE_CFGS[r]["status"]} )
+
+    return res
+
+@app.route("/acquire_status", methods=["POST"])
+def acquire_status_post():
+    global SOURCE_CFGS
+    data = request.get_json()
+    SOURCE_CFGS[ data["source_id"] ]["status"] = data["status"]
+    notify_web(topic="source_state", data={"source_id": data["source_id"], "status": data["status"]})
+    return {}
 
 def do_api_call(command, opts={}):
     ok = True

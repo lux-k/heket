@@ -1,3 +1,6 @@
+# Copyright (c) 2026 Kevin Lux
+# SPDX-License-Identifier: AGPL-3.0-only
+
 import uuid
 import json
 import numpy as np
@@ -17,10 +20,14 @@ import heket_common
 
 def load_model_from_file(file):
     if file.endswith(".pkl"):
+
+        return resolve_class(RandomForestModel)(file)
         return RandomForestModel(file)
     elif file.endswith(".keras"):
+        return resolve_class(CnnModel)(file)
         return CnnModel(file)
     elif file.startswith("BirdNET"):
+        return resolve_class(BirdNETModel)(file)
         return BirdNETModel(file)
     elif file == "":
         return EmptyModel()
@@ -29,9 +36,9 @@ def load_model_from_file(file):
 
 def load_model_from_mode(mode, sample_rate=None, slice_time=None):
     if mode in ["mfcc_simple","mfcc_deltas"]:
-        return RandomForestModel(mode=heket_config.MODEL_LEVEL, sample_rate=sample_rate, slice_time=slice_time)
+        return resolve_class(RandomForestModel)(mode=heket_config.MODEL_LEVEL, sample_rate=sample_rate, slice_time=slice_time)
     elif mode in ["cnn_sg"]:
-        return CnnModel(mode=heket_config.MODEL_LEVEL, sample_rate=sample_rate, slice_time=slice_time)
+        return resolve_class(CnnModel)(mode=heket_config.MODEL_LEVEL, sample_rate=sample_rate, slice_time=slice_time)
     else:
         print("Unknown operating mode", mode)
         return None
@@ -403,7 +410,7 @@ class CnnModel(HeketModel):
 
         self.meta_data = {"metadata_version": 1, "uuid": str(uuid.uuid4()), "filename": Path(self.file).name, "creation_date": turtlepond.dates.get_epoch(), "sample_rate": self.sample_rate,
                           "slice_duration": self.slice_time, "labels": encoder.classes_.tolist(), "training": training}
-        
+    
 class BirdNETModel(HeketModel):
     label_file = ""
     labels = []
@@ -500,3 +507,8 @@ class BirdNETModel(HeketModel):
 
     def train(self, source_path):
         pass
+
+_override = heket_common.load_override("heket_classifier.py")
+
+def resolve_class(cls):
+    return getattr(_override, cls.__name__, cls)

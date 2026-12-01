@@ -1,4 +1,8 @@
+// Copyright (c) 2026 Kevin Lux
+// SPDX-License-Identifier: AGPL-3.0-only
+
 var detectionChanged = false;
+var jedison = null;
 
 async function update_ext_source () {
     const sourceId = this.value;
@@ -70,6 +74,7 @@ function clearDivFormElements(divId) {
   selects.forEach(select => select.selectedIndex = 0); // Resets to the first option
 }
 
+
 function start_ext_capture() {
     const button = document.getElementById('ext_capture_button');
     const waiting = "Waiting for card..."
@@ -81,6 +86,166 @@ function start_ext_capture() {
         button.textContent = waiting;
         const res = fetch("/source_ext_capture");
     }
+}
+
+
+document.getElementById('source_info_new_record').addEventListener('click', async () => {
+    jedison.showValidationErrors();
+
+    const errors = jedison.getErrors(['error']);
+
+    if (errors.length > 0) {
+        console.log(errors);
+        return;
+    }
+
+    const data = jedison.getValue();
+
+    var source_id = parseInt(document.getElementById('record_form_source_id').value);
+    var rec_def_id = parseInt(document.getElementById('record_form_record_def_id').value);
+    var record_id = parseInt(document.getElementById('record_form_record_id').value);
+
+    const post = {"record_id": record_id, "source_id": source_id, "record_definition_id": rec_def_id, "record": data};
+
+    await fetch('/api/record', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(post)
+    });
+
+    postToast("Record updated");
+
+    if (document.getElementById('source_info_dialog').open)
+        await populateSourceDialog(source_id);
+    if (document.getElementById('heket_records_form'))
+        await populateHeketFormDialog();
+    document.getElementById('record_dialog').close();
+});
+
+async function source_info_change_record(value) {
+    document.getElementById('record_form_record_def_id').value = value;
+    document.getElementById('record_form_record_id').value = "";
+    const res = await fetch("/api/record_definition/" + value);
+    const data = await res.json();
+
+    //const module = await import('/web_assets/ext/jedison/jedison.js');
+    const { default: Jedison } = await import('/web_assets/ext/jedison/jedison.js');
+    //console.log(module);
+
+    if (window.jedison)
+        window.jedison.destroy();
+
+    const container = document.querySelector('#record_form');
+    container.replaceChildren();
+
+    jedison = new Jedison.Create({
+        container: document.querySelector('#record_form'),
+        theme: new Jedison.Theme(),
+        schema: data["definition"]
+    });
+
+    document.getElementById("record_dialog").showModal();
+}
+
+async function showSourceDialog(sourceId) {
+    await populateSourceDialog(sourceId);
+    
+    const container = document.querySelector('#record_form');
+    container.replaceChildren();
+
+    document.getElementById('record_form_source_id').value = sourceId;
+
+    document.getElementById("source_info_dialog").showModal();
+}
+
+async function populateFormListBox(listbox, url) {
+    const res = await fetch(url);
+    const data = await res.json();
+
+    s = document.getElementById(listbox)
+    s.length = 0;
+
+    const newOption = new Option("", "");
+    s.add(newOption);
+
+    for (const record of data.record_types) {
+        const newOption = new Option(record.name, record.record_def_id);
+        s.add(newOption);
+    }
+
+    return data;
+}
+
+async function populateFormRecords(div, url) {
+    const res1 = await fetch(url);
+    const data1 = await res1.json();
+
+    const div1 = document.getElementById(div);
+    var h = "";
+    data1.forEach( entry => {
+        h += `<div><abbr title="Edit"><a href="#" onclick="return editRecord(this,${entry.record_id})">✎</a></abbr> <abbr title="Delete"><a href="#" onclick="return deleteRecord(this,${entry.record_id})">🗑</a></abbr> ${entry.name}: ${entry.created_datetime}<br>${entry.line}<br></div>`;
+    });
+
+    div1.innerHTML = h;
+}
+
+async function populateHeketFormDialog() {
+    await populateFormListBox("heket_new_record_select", "/api/heket");
+    await populateFormRecords("heket_records_form", "/api/records");
+ }
+
+async function populateSourceDialog(sourceId) {
+    const data = await populateFormListBox("source_info_new_record_select", "/api/sources/" + sourceId);
+
+    document.getElementById("source_info_name").innerHTML = data["name"]
+    document.getElementById("source_info_type").innerHTML = data["type"]
+
+    await populateFormRecords("source_info_records_form", "/api/records?source_id=" + sourceId);
+ }
+
+async function toggleRecordDefinition(id, status) {
+    await fetch('/api/record_definition/' + id, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({"active": status=== "on" ? 1 : 0})
+    });
+}
+
+async function deleteRecord(t, recordId) {
+    if (confirm('Delete this record?')) {
+        await fetch('/api/record/' + recordId, {
+            method: 'DELETE',
+        });
+        t.parentElement.parentElement.remove();
+    }
+
+    postToast("Record deleted");
+    return false;
+}
+
+async function editRecord(t, recordId) {
+    //document.getElementById('source_info_new_record_record_def_id').value = value;
+    document.getElementById('record_form_record_id').value = recordId;
+    const res = await fetch("/api/record/" + recordId);
+    const data = await res.json();
+
+    const { default: Jedison } = await import('/web_assets/ext/jedison/jedison.js');
+
+    if (window.jedison)
+        window.jedison.destroy();
+
+    const container = document.querySelector('#record_form');
+    container.replaceChildren();
+
+    jedison = new Jedison.Create({
+        container: document.querySelector('#record_form'),
+        theme: new Jedison.Theme(),
+        schema: data["record"]["definition"],
+        data: data["data"]
+    });
+
+    document.getElementById("record_dialog").showModal();
+    return false;
 }
 
 async function showShareDialog(detectionId) {
@@ -463,29 +628,69 @@ evt.addEventListener('ext_device_not_found', (event) => {
     }
 });
 
+function postToast(message) {
+    toast.style.display = "block";
+
+    if (toastTimeout) {
+        // it's already displayed... extend and add
+        clearTimeout(toastTimeout)
+        toast.innerHTML += message + "<br>";            
+    } else {
+        toast.innerHTML = message + "<br>";
+    }
+
+    toastTimeout = setTimeout(() => {{
+        if (toast) toast.style.display = "none";
+        toastTimeout = null;
+    }}, 5000);
+}
+
 evt.addEventListener('notification', (event) => {
     try {
         var data = JSON.parse(event.data);
-        
-        toast.style.display = "block";
+        postToast(data.message);
 
-        if (toastTimeout) {
-            // it's already displayed... extend and add
-            clearTimeout(toastTimeout)
-            toast.innerHTML += data.message + "<br>";            
-        } else {
-            toast.innerHTML = data.message + "<br>";
-        }
-
-        toastTimeout = setTimeout(() => {{
-            if (toast) toast.style.display = "none";
-            toastTimeout = null;
-        }}, 5000);        
     } catch (err) {
         console.log(err);
     }
 });
+
+evt.addEventListener('source_state', (event) => {
+    try {
+        var data = JSON.parse(event.data);
+        const el = document.getElementById(`source-status-${data["source_id"]}`);
+        if (!el) return;
+
+        console.log("found el");
+
+        if (!['ready', 'busy', 'unknown'].includes(data["status"])) {
+            state = 'unknown';
+        }
+
+        el.classList.remove('ready', 'busy', 'unknown');
+        el.classList.add(data["status"]);
+    } catch (err) {
+        console.log(err);
+    }
+});
+
 // to make sure the browser releases the SSE connection
 window.addEventListener("pagehide", () => {
     evt.close();
 });
+
+function showSetupTab(name) {
+    document.querySelectorAll('.setup-pane').forEach(pane => {
+        pane.hidden = pane.id !== `tab-${name}`;
+    });
+
+    document.querySelectorAll('.setup-tabs button').forEach(button => {
+        button.classList.toggle('active', button.id === `btn-${name}`);
+    });
+    
+    sessionStorage.setItem('heket-setup-tab', name);
+}
+
+
+if (document.getElementById("heket_records_form"))
+    populateHeketFormDialog();
