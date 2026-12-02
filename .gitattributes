@@ -1,1 +1,4 @@
 *.sh text eol=lf
+# Exclude third-party libraries from language statistics
+**/jedison*.js linguist-vendored
+**/jedison*.js.map linguist-vendored
