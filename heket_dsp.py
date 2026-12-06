@@ -33,7 +33,7 @@ class HeketDSP:
 #        print(f"Background: {background:.5f}")
 #        print(f"Peak:       {peak:.5f}")
 #        print(f"Prominence: {prominence:.2f}x")
-        return {"score": float(prominence), "method": "rms", "version": 0.1}
+        return {"score": float(prominence), "metric": "interesting", "method": "rms", "version": 0.1}
 
 _override = heket_common.load_override("heket_dsp.py")
 

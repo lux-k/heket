@@ -77,6 +77,22 @@ def register_model(model):
 
 MODEL_ID = register_model(model)
 SOURCE_CFGS = {}
+METRIC_CACHE = {}
+
+def get_metric_id(metric, method, version):
+    global METRIC_CACHE
+    key = f"{metric}\t{method}\t{version}"
+    if key not in METRIC_CACHE:
+        cur.execute("select metric_id from metrics where metric = ? and method = ? and version = ?", [metric, method, version])
+        row = cur.fetchone()
+        if row is not None:
+            METRIC_CACHE[key] = {"metric_id": row[0]}
+        else:
+            cur.execute("insert into metrics (metric, method, version) values (?,?,?)", [metric, method, version])
+            conn.commit()
+            METRIC_CACHE[key] = {"metric_id": cur.lastrowid}
+
+    return METRIC_CACHE[key]
 
 def update_weather():
     global weather
@@ -198,6 +214,7 @@ def process_file_name(path):
 def process_file(path):
     global weather
     global MODEL_ID
+    global SOURCE_CFGS
     try:
         #this is the complete audio segment
         y, sr = load_audio(path)
@@ -239,12 +256,13 @@ def process_file(path):
         confidence = results[0]["confidence"]
 
         if True:
+            source_id, ts = process_file_name(path)
             weather_id = None
-            if weather is not None:
+            #source cfgs excludes PAM devices and devices never appear as a source
+            #this SHOULd limit things to live sources
+            if weather is not None and source_id in SOURCE_CFGS:
                 weather_id = weather["id"]
 
-            source_id, ts = process_file_name(path)
-            #cur.execute("""INSERT INTO detections (recorded, processed, species, confidence, file, weather_id, bout_id) VALUES (?, ?, ?, ?, ?, ?,?)""", [ts_from_filename(path).isoformat(), datetime.now().isoformat(), species, confidence, os.path.basename(path), weather_id, bout_id])
             cur.execute("""INSERT INTO detections (recorded_ts, processed_ts, species, confidence, file, weather_id, duration, sample_rate, model_id, source_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?,?)""",
                          [turtlepond.dates.datetime_to_epoch(ts), turtlepond.dates.get_epoch(), prediction, confidence, os.path.basename(path), weather_id, round(librosa.get_duration(y=y, sr=sr),2), sr, MODEL_ID, source_id])
             detection_id = cur.lastrowid
@@ -252,7 +270,7 @@ def process_file(path):
             interesting = None
             for res in results:
                 bout_id = bout_get(source_id=source_id,label=prediction,detection_id=detection_id,confidence=res["confidence"])
-                cur.execute("""INSERT INTO detection_slices (detection_id, offset, duration, prediction, confidence, bout_id) VALUES (?, ?, ?, ?, ?,?)""",
+                cur.execute("""INSERT INTO detection_slices (detection_id, offset, duration, prediction, confidence, bout_id) VALUES (?, ?, ?, ?, ?, ?)""",
                             [detection_id, res["offset"], res["duration"], res["prediction"], res["confidence"], bout_id])
                 bout_notate(source_id=source_id, label=res["prediction"],confidence=res["confidence"],detection_id=detection_id)
 
@@ -262,8 +280,8 @@ def process_file(path):
                     interesting["score"] = res["interesting"]["score"]
 
             if interesting is not None:
-                cur.execute("insert into interestingness (detection_id, method, version, score, calculated_ts) values (?,?,?,?,?)",
-                             [detection_id, interesting["method"], interesting["version"], interesting["score"],turtlepond.dates.get_epoch()])
+                cur.execute("insert into detection_metrics (detection_id, metric_id, score, calculated_ts) values (?,?,?,?)",
+                             [detection_id, get_metric_id(interesting["metric"], interesting["method"], interesting["version"])["metric_id"], interesting["score"],turtlepond.dates.get_epoch()])
                 print("Added interesting score of ", interesting)
 
             conn.commit()
@@ -448,47 +466,59 @@ def start_web():
 
 def do_maintenance():
     print("Time to do maintenance")
-    cutoff = datetime.now() - timedelta(days = 3)
-    search = int(cutoff.timestamp())
-    print("Candidates to delete are", cutoff.isoformat()[:16])
+    #cutoff = datetime.now() - timedelta(days = 3)
+    #search = int(cutoff.timestamp())
+    #print("Candidates to delete are", cutoff.isoformat()[:16])
 
     cur = conn.cursor()
     
     # find the closet record.. bear in mind.. if the pipeline is run sporadically, this might fail..
     #cur.execute(f"""select id, recorded from detections where recorded like ?""", [f"{search}%"])
-    cur.execute(f"""select min(id) from detections where recorded_ts > ? and recorded_ts < ?""", [search - 60, search + 60])
+    #cur.execute(f"""select min(id) from detections where recorded_ts > ? and recorded_ts < ?""", [search - 60, search + 60])
 
-    rows = cur.fetchall()
-    if len(rows) > 0:
-        detection_id = rows[0][0]
-        buff = 50 #keeps 50 clips around any review events
+    #rows = cur.fetchall()
+    #if len(rows) > 0:
+    #    detection_id = rows[0][0]
+    buff_seconds = 240 #keeps 300 seconds before and after a review point
 
         # select records to delete if:
         #   they are old enough
         #   they are unlabeled
         #   they are non frogs OR they are very low confidence frogs
-        cur.execute(f"""SELECT d.id, d.file FROM detections d  WHERE d.id <= ?
-            AND NOT EXISTS (
-                SELECT 1 FROM detection_slices ds LEFT JOIN class_metadata cmd ON COALESCE(ds.labeled, ds.prediction) = cmd.label_name
-                WHERE ds.detection_id = d.id AND 
-                (ds.labeled is not null or (cmd.target = 1 and ds.confidence >= ?))
-            )
-            AND NOT EXISTS ( SELECT 1 FROM reviews r WHERE
-            d.id BETWEEN r.detection_id - {buff}  AND r.detection_id + {buff})""", [detection_id, heket_config.CONF_STRONG])
-        rows = cur.fetchall()
-        print("Deleting", len(rows), "old files")
-        for r in rows:
-            #delete all the files
-            heket_common.delete_file(os.path.join(heket_config.OUT_DIR, r[1]))
-            cur.execute("delete from detection_slices where detection_id = ?", [r[0]])
-            cur.execute("delete from detections where id = ?", [r[0]])
+    cur.execute(f"""SELECT d.id, d.file FROM detections d  inner join sources s on d.source_id = s.source_id WHERE 
+        s.retention_days > 0 and d.processed_ts < unixepoch('now') - (s.retention_days * 86400)
+        AND NOT EXISTS (
+            SELECT 1 FROM detection_slices ds LEFT JOIN class_metadata cmd ON COALESCE(ds.labeled, ds.prediction) = cmd.label_name
+            WHERE ds.detection_id = d.id AND 
+            (ds.labeled is not null or (cmd.target = 1 and ds.confidence >= ?))
+        )
+    
+        AND NOT EXISTS (
+            SELECT 1
+            FROM detections rd
+            INNER JOIN reviews r ON r.detection_id = rd.id
+            WHERE rd.source_id = d.source_id
+            AND rd.recorded_ts BETWEEN
+                d.recorded_ts - {buff_seconds}
+                AND d.recorded_ts + {buff_seconds}
+        )
+    """, [heket_config.CONF_STRONG])
 
-        cur.execute("DELETE FROM weather WHERE weather_id NOT IN ( SELECT DISTINCT weather_id FROM detections )")
-        conn.commit()
 
-        for source in SOURCE_CFGS:
-            for label in list(SOURCE_CFGS[source]["bouts"]):
-                bout_close(source_id=source,label=label)
+    rows = cur.fetchall()
+    print("Deleting", len(rows), "old files")
+    for r in rows:
+        #delete all the files
+        heket_common.delete_file(os.path.join(heket_config.OUT_DIR, r[1]))
+        cur.execute("delete from detection_slices where detection_id = ?", [r[0]])
+        cur.execute("delete from detections where id = ?", [r[0]])
+
+    cur.execute("DELETE FROM weather WHERE weather_id NOT IN ( SELECT DISTINCT weather_id FROM detections )")
+    conn.commit()
+
+    for source in SOURCE_CFGS:
+        for label in list(SOURCE_CFGS[source]["bouts"]):
+            bout_close(source_id=source,label=label)
 
 def start_acquisition(source):
     global SOURCE_CFGS

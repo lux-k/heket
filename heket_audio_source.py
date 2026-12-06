@@ -39,6 +39,12 @@ class AudioSource(ABC):
                 "required": True,
                 "coerce": float
             },
+            "retention": {
+                "type": "text",
+                "label": "Retention (days)",
+                "required": True,
+                "coerce": int
+            },
         }
 
 class RTSPAudioSource(AudioSource):
@@ -368,8 +374,10 @@ def toJson(values = {}):
 
     for k in cfg:
         if k in values and "coerce" in cfg[k]:
-            print(cfg[k]["coerce"])
-            values[k] = cfg[k]["coerce"](values[k])
+            try:
+                values[k] = cfg[k]["coerce"](values[k])
+            except:
+                values[k] = None
 
     return json.dumps(values)
 

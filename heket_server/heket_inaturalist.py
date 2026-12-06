@@ -134,6 +134,6 @@ def share_detection(device_id=None,species=None,utc_ts=None, latitude=None,longi
     ts = datetime.fromtimestamp(utc_ts).isoformat()
 
     try:
-        return True, pyinaturalist.create_observation(access_token=jwt,taxon_id=taxon_id,observed_on=ts,time_zone="UTC",latitude=latitude, longitude=longitude,sounds=sound)
+        return True, pyinaturalist.create_observation(access_token=jwt,taxon_id=taxon_id,observed_on=ts,time_zone="UTC",latitude=latitude, longitude=longitude,sounds=sound,geoprivacy="obscured")
     except Exception as e:
         return False

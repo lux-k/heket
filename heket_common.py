@@ -1,6 +1,7 @@
 # Copyright (c) 2026 Kevin Lux
 # SPDX-License-Identifier: AGPL-3.0-only
 
+import math
 import shutil
 import os
 import heket_config
@@ -89,6 +90,8 @@ def db_setup():
 
     CONN.cursor().execute("""CREATE INDEX if not exists idx_detection_slices_detection_id ON detection_slices(detection_id)""")
 
+    CONN.cursor().execute("""CREATE INDEX IF NOT EXISTS idx_detections_source_processed ON detections(source_id, processed_ts)""")
+
     CONN.cursor().execute("""
     CREATE TABLE IF NOT EXISTS weather (
         weather_id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -155,7 +158,8 @@ def db_setup():
         lat real,
         lon real,
         config text,
-        updated_ts int
+        updated_ts int,
+        retention_days int
     )
     """)
 
@@ -171,11 +175,21 @@ def db_setup():
     """)
 
     CONN.cursor().execute("""
-    CREATE TABLE if not exists interestingness (
-        interesting_id INTEGER PRIMARY KEY autoincrement,
-        detection_id INTEGER NOT NULL,
+    CREATE TABLE if not exists metrics (
+        metric_id INTEGER PRIMARY KEY autoincrement,
+        metric TEXT NOT NULL,
         method TEXT NOT NULL,
         version TEXT NOT NULL,
+
+        UNIQUE (metric_id, metric, method, version)
+    )
+    """)
+
+    CONN.cursor().execute("""
+    CREATE TABLE if not exists detection_metrics (
+        detection_metric_id INTEGER PRIMARY KEY autoincrement,
+        detection_id INTEGER NOT NULL,
+        metric_id int not null,
         score REAL NOT NULL,
         calculated_ts int,
 
@@ -183,7 +197,10 @@ def db_setup():
             REFERENCES detections(id)
             ON DELETE CASCADE,
 
-        UNIQUE (detection_id, method, version)
+        FOREIGN KEY (metric_id)
+            REFERENCES metrics(metric_id)
+            
+        UNIQUE (detection_id, metric_id)
     )
     """)
 
@@ -328,3 +345,15 @@ def load_override(filename):
     spec.loader.exec_module(module)
 
     return module
+
+def obscure_gps_coordinate(coordinate=None, max_precision=1):
+    if coordinate is None:
+        return None
+
+    try:
+        c = float(coordinate)
+        if not math.isfinite(c):
+            return None
+        return round(c, max_precision)
+    except (ValueError, TypeError, OverflowError):
+        return None

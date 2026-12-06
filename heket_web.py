@@ -755,32 +755,37 @@ LIMIT ? OFFSET ?""", [heket_config.CONF_STRONG, 1, limit, (frog_page - 1) * limi
 
     cur.execute(f"""
         SELECT COUNT(*)
-        FROM detections d inner join interestingness i on d.id = i.detection_id 
-        WHERE EXISTS (
+        FROM detections d inner join detection_metrics dm on d.id = dm.detection_id inner join metrics m on dm.metric_id = m.metric_id
+        WHERE m.metric = ? and EXISTS (
             SELECT 1
             FROM detection_slices ds
-            WHERE ds.detection_id = d.id and ds.labeled is null
+            WHERE ds.detection_id = d.id 
             AND ds.confidence <= ? and ds.labeled is null
-        )        
-    """,[heket_config.CONF_IFFY_MAX])
+        ) 
+    """,["interesting", heket_config.CONF_IFFY_MAX])
     max_page = math.ceil( cur.fetchall()[0][0] / limit )
 
     cur.execute("""SELECT
-        d.id, d.recorded_ts, d.file, d.curated, w.temp_c, w.humidity, w.pressure_mb,  w.rain_rate_mm, s.source_id, i.score, i.method, i.version
-        FROM detections d inner join interestingness i on d.id = i.detection_id LEFT JOIN weather w
+        d.id, d.recorded_ts, d.file, d.curated, w.temp_c, w.humidity, w.pressure_mb,  w.rain_rate_mm, s.source_id, dm.score, m.method, m.version
+        FROM detections d inner join detection_metrics dm on d.id = dm.detection_id LEFT JOIN weather w
         ON d.weather_id = w.weather_id
         join sources s
             on d.source_id = s.source_id
-        WHERE EXISTS (
+        inner join metrics m on dm.metric_id = m.metric_id
+        WHERE m.metric = ?            
+        and EXISTS (
             SELECT 1
             FROM detection_slices ds
-            WHERE ds.detection_id = d.id and ds.labeled is null
+            WHERE ds.detection_id = d.id 
             AND ds.confidence <= ? and ds.labeled is null
         )
-        ORDER BY i.score DESC
-        LIMIT ? OFFSET ?""", [heket_config.CONF_IFFY_MAX, limit, (inte_page - 1) * limit])
+        ORDER BY dm.score DESC
+        LIMIT ? OFFSET ?""", ["interesting", heket_config.CONF_IFFY_MAX, limit, (inte_page - 1) * limit])
 
     rows = cur.fetchall()
+    if len(rows) == 0:
+        html += "None found<br><br>"
+
     for r in rows:
         weather = {"temp_c": r[4], "humidity": r[5], "pressure_mb": r[6], "rain_rate_mm": r[7]}
         html += f"<li>"
@@ -1334,7 +1339,8 @@ def share_turtlepond(detectionId=None,label=None,sliceId=None,detection=None,bul
     with open(file, "rb") as f:
         files = {"audio": f}
         #FIXME
-        form_data = {"record": detectionId, "utc_ts": detection["ts"], "latitude": detection["latitude"], "longitude": detection["longitude"], "species": species, "label": label}
+        form_data = {"record": detectionId, "utc_ts": detection["ts"], "latitude": heket_common.obscure_gps_coordinate(detection["latitude"]),
+                      "longitude": heket_common.obscure_gps_coordinate(detection["longitude"]), "species": species, "label": label}
         response = requests.post(heket_config.TURTLEPOND + "share/turtlepond", data=form_data, files=files, headers={'X-Heket-ID': heket_config.TURTLEPOND_KEY})
 
     if response.status_code == 200:
@@ -1476,9 +1482,9 @@ def detection_get(detectionId):
 
 def share_conf():
     return {"inaturalist": {"provider": "inaturalist", "name": "iNaturalist", "url": lambda x: f"https://www.inaturalist.org/observations/{x}", "class": "share-requires-species",
-                             "share_fn": share_inaturalist, "privacy_warning":"Includes the detection audio, date/time, latitude, longitude and reported species."},
+                             "share_fn": share_inaturalist, "privacy_warning":"Includes the detection audio, date/time, precise latitude and longitude but with iNaturalist's geoprivacy `obscured` applied and reported species."},
             "turtlepond": {"provider": "turtlepond", "name": "TurtlePond.us", "url": lambda x: "", "share_fn": share_turtlepond,
-                           "privacy_warning": "Includes the detection audio, date/time, latitude, longitude, label and reported species."}}
+                           "privacy_warning": "Includes the detection audio, date/time, obscured latitude and longitude (rounded to 1 decimal place), label and reported species."}}
 
 @app.route("/detection_delete", methods=["GET"])
 def detection_delete_web():
@@ -1692,18 +1698,18 @@ def class_review():
     cur.execute("""SELECT
     COUNT(DISTINCT ds.detection_id) AS detection_count
     FROM detection_slices ds where COALESCE(ds.labeled, ds.prediction) = ?""",[review_class])
-    detections = cur.fetchone()[0]
+    detection_count = cur.fetchone()[0]
 
     cur.execute("""SELECT
     COUNT(DISTINCT ds.detection_id) AS labeled_count
     FROM detection_slices ds where ds.labeled = ?""",[review_class])
-    labeled = cur.fetchone()[0]
+    labeled_count = cur.fetchone()[0]
 
     try:
         with os.scandir(heket_common.specs_to_directory(base_folder=os.path.join(heket_config.LABELED_DIR, "../", "contrib"), label=review_class, duration=heket_config.SLICE_TIME)) as entries:
-            contrib = sum(1 for entry in entries if entry.is_file())
+            contrib_count = sum(1 for entry in entries if entry.is_file())
     except Exception:
-        contrib = 0
+        contrib_count = 0
 
     cur.execute("select class_id, label_name, latin_name, common_name, notes, target from class_metadata where label_name = ?", [review_class])
     rows = cur.fetchall()
@@ -1720,7 +1726,7 @@ def class_review():
     html += "<fieldset class=\"collapsible collapsed\" style=\"width: 600px\"><legend>Class Specifics</legend><div class=\"fieldset-content\"><form method=\"POST\" action=\"class_save\">"
     html += f"<input type=\"hidden\" name=\"class_id\" value=\"{vals['id']}\">"
     html += f"<input type=\"hidden\" name=\"route\" value=\"{request.full_path}\">"
-    html += f"Detections: {detections:,}<br>Labeled: {labeled:,}<br>Contributed: {contrib:,}<br><br>"
+    html += f"Detections: {detection_count:,}<br>Labeled: {labeled_count:,}<br>Contributed: {contrib_count:,}<br><br>"
     html += f"Target class: <input type=\"checkbox\" name=\"target\" {'checked' if vals['target'] == 1 else ''} value=\"target\"><br><br>"
     html += f"Label Name:<br><input readonly name=\"label_name\" value=\"{review_class}\"><br><br>"
     html += f"Latin Name:<br><input name=\"latin_name\" value=\"{ vals['latin_name'] if vals['latin_name'] else ''}\"><br><br>"
@@ -2194,9 +2200,11 @@ def audio_source_update():
     cur = conn.cursor()
 
     if id == 0:
-        cur.execute(f"""insert into sources (type, name, lat, lon, config,enabled,updated_ts) values (?,?,?,?,?,?,?)""", [vals["type"], vals["name"], vals["latitude"], vals["longitude"], heket_audio_source.toJson(values=vals), enabled,turtlepond.dates.get_epoch()])
+        cur.execute(f"""insert into sources (type, name, lat, lon, config,enabled,retention_days,updated_ts) values (?,?,?,?,?,?,?,?)""",
+                     [vals["type"], vals["name"], vals["latitude"], vals["longitude"], heket_audio_source.toJson(values=vals), enabled,vals["retention"],turtlepond.dates.get_epoch()])
     else:
-        cur.execute(f"""update sources set type=?,name=?,lat=?,lon=?,config=?,enabled=?,updated_ts=? where source_id=?""", [vals["type"], vals["name"], vals["latitude"], vals["longitude"], heket_audio_source.toJson(values=vals), enabled, turtlepond.dates.get_epoch(), id])
+        cur.execute(f"""update sources set type=?,name=?,lat=?,lon=?,config=?,enabled=?,retention_days=?,updated_ts=? where source_id=?""", 
+                    [vals["type"], vals["name"], vals["latitude"], vals["longitude"], heket_audio_source.toJson(values=vals), enabled, vals["retention"], turtlepond.dates.get_epoch(), id])
     conn.commit()
 
     update_source_names()

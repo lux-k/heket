@@ -147,6 +147,7 @@ def start_acq():
             "-ar", str(SOURCE_CFG["sr"]),
             "-f", "segment",
             "-segment_time", str(SOURCE_CFG["segment_length"]),
+            "-map_metadata", "-1", "-map_metadata:s", "-1", "-fflags", "+bitexact", "-write_bext", "0",
             "-reset_timestamps", "1",
             "-strftime", "1", os.path.join(SOURCE_PATH, heket_config.FILE_FORMAT)
         ])
@@ -214,7 +215,9 @@ def start_acq():
                             else:
                                 use_file = str(f)
 
-                            subprocess.run(["ffmpeg","-i",use_file,"-f","segment","-segment_time","15","-c","copy",f"{str(work_path)}/slice_%06d.wav"], check=True) ###
+                            subprocess.run(["ffmpeg","-i",use_file,"-f","segment","-segment_time","15",
+                                            "-map_metadata", "-1", "-map_metadata:s", "-1", "-fflags", "+bitexact", "-write_bext" "0",
+                                            "-c","copy",f"{str(work_path)}/slice_%06d.wav"], check=True) ###
                             converted_dt = gfile["Timestamp"].astimezone(turtlepond.dates.HOST_TZ)
                             if latch_date is None:
                                 latch_date = converted_dt
