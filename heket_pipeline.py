@@ -498,9 +498,9 @@ def do_maintenance():
             FROM detections rd
             INNER JOIN reviews r ON r.detection_id = rd.id
             WHERE rd.source_id = d.source_id
-            AND rd.recorded_ts BETWEEN
-                d.recorded_ts - {buff_seconds}
-                AND d.recorded_ts + {buff_seconds}
+            AND rd.processed_ts BETWEEN
+                d.processed_ts - {buff_seconds}
+                AND d.processed_ts + {buff_seconds}
         )
     """, [heket_config.CONF_STRONG])
 
