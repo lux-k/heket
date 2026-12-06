@@ -1777,12 +1777,10 @@ def class_review():
         sql_query += "and ds.curated is null "
         sql_pages += "and ds.curated is null "
 
-
-    print(sql_query)
     limit = 25
     sql_pages += ")"
-    print(sql_pages)
     cur.execute(sql_pages, sql_args)
+    print(sql_query)
     max_page = math.ceil( cur.fetchall()[0][0] / limit )
 
     sql_query += """) ORDER BY id DESC LIMIT ? offset ?"""
