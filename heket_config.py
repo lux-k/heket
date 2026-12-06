@@ -6,7 +6,7 @@ from pathlib import Path
 from dotenv import load_dotenv, set_key, unset_key
 import turtlepond.storage
 import json
-VERSION = 0.26
+VERSION = 0.27
 
 load_dotenv()
 
