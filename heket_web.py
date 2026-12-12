@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 
 import threading
-from flask import Flask, send_file, send_from_directory, request, redirect, url_for, flash, get_flashed_messages, session, Response, abort
+from flask import Flask, send_file, send_from_directory, request, redirect, url_for, flash, get_flashed_messages, session, Response, abort, make_response
 import time
 import sqlite3
 import heket_config
@@ -33,6 +33,7 @@ import heket_audio_source
 import turtlepond.html
 import sys
 import jmespath
+import io
 
 LABEL_CANDS = []
 CUSTOM_MODELS = []
@@ -1996,8 +1997,23 @@ def setup(values=None,errors=None):
     html += f"<tr><td>Notification Provider:</td><td><input name=\"NOTIFICATION_PROVIDER\" size=\"{long_size}\" value=\"{heket_config.NOTIFICATION_PROVIDER}\"></td></tr>"
     html += f"<tr><td>Bout Miniumum Detections:</td><td><input name=\"BOUT_MIN_CLIPS\" size=\"5\" value=\"{heket_config.BOUT_MIN_CLIPS}\"></td></tr>"
     html += f"<tr><td>Bout Maximum Silence (s):</td><td><input name=\"BOUT_MAX_SILENT\" size=\"5\" value=\"{heket_config.BOUT_MAX_SILENT}\"></td></tr>"
-    html += f"<tr><td>Archive:</td><td><input type=\"checkbox\" name=\"ARCHIVE\" value=\"on\" {'checked' if heket_config.ARCHIVE else ''}></td></tr>"
+    html += "<tr><td colspan=\"2\"><br><i>These options require configured storage.</i></td><tr>"
+    html += f"<tr><td valign=\"top\">Backups (Configuration, Labeled Corpus, etc.):</td><td><input id=\"backup_checkbox\" type=\"checkbox\" name=\"BACKUP\" value=\"on\" {'checked' if heket_config.BACKUP else ''}><br>Snapshots may contain credentials or sensitive information depending on your configuration.</td></tr>"
+    html += f"<tr id=\"backup_encrypt_div\"><td valign=\"top\">Snapshot Encryption:</td><td><input id=\"backup_checkbox\" type=\"checkbox\" name=\"BACKUP_ENCRYPT\" value=\"on\" {'checked' if heket_config.BACKUP_ENCRYPT else ''}><br>Encrypted snapshots require a recovery key. Loss of the key will prevent recovery.<br>See the Maintenance tab for key management.</td></tr>"
+    html += f"<tr><td>Archive (Raw PAM Recordings):</td><td><input type=\"checkbox\" name=\"ARCHIVE\" value=\"on\" {'checked' if heket_config.ARCHIVE else ''}></td></tr>"
     html += "</table><br>"
+    html += """<script>
+    function toggleBackupEncryptionDiv() {
+        if (document.getElementById('backup_checkbox').checked) {
+            document.getElementById('backup_encrypt_div').style.display = 'table-row';
+        } else {
+            document.getElementById('backup_encrypt_div').style.display = 'none';
+        }
+    }
+    document.getElementById('backup_checkbox').addEventListener("change", () => {toggleBackupEncryptionDiv() });
+    toggleBackupEncryptionDiv();
+    </script>"""
+
     html += "<button type=\"submit\">Save</button>"
     html += "</form>"
     html += "</ul></div>"
@@ -2085,7 +2101,25 @@ def setup(values=None,errors=None):
     html += "<h2>Update</h2>"
     html += "<form action=\"update\" method=\"POST\">"
     html += "<button type=\"submit\">Check for updates</button>"
-    html += "</form><br>"
+    html += "</form>"
+
+    if heket_config.BACKUP:
+        html += "<br><h2>Backups</h2>"
+        last_backup = heket_common.get_key('backup.last_backup')
+        if last_backup is None:
+            last_backup = 'Not yet performed'
+        else:
+            last_backup = turtlepond.dates.epoch_to_local(last_backup)
+        html += f"Heket is configured to automatically back up the database and corpus once a day.<br>Last successful backup: {last_backup}.<br><br>"
+        html += "<form action=\"backup\" method=\"POST\">"
+        html += "<button type=\"submit\">Back up now</button>"
+        html += "</form>"
+
+    if heket_config.BACKUP_ENCRYPT_KEY is not None:
+        html += "<br><h2>Backup Encryption Key</h2>"
+        html += "This key is required to recover encrypted Heket snapshots. Download and retain this key in a secure location separate from your Heket installation. If both your installation and recovery key are lost, encrypted snapshots cannot be recovered. TurtlePond does not retain a copy of your key.<br><br>"
+        html += "<a href=\"/download_backup_key\">Download the key</a>"
+
     html += "</ul></div>"
 
     if EXTERNS:
@@ -2130,6 +2164,26 @@ def setup(values=None,errors=None):
 
 
     return make_page(title = "Setup", content = html)
+
+@app.route("/backup", methods=["POST"])
+def backup():
+    notify_pipeline("backup")
+    return redirect(url_for("setup_page"))
+
+@app.route("/download_backup_key")
+def download_txt():
+    buffer = io.BytesIO(heket_config.BACKUP_ENCRYPT_KEY.encode("utf-8"))
+    
+    resp = make_response(
+        send_file(
+        buffer,
+        mimetype="text/plain",
+        as_attachment=True,
+        download_name="heket_backup_key.txt",
+        max_age=0
+    ))
+    resp.headers["Cache-Control"] = "no-store, no-cache, must-revalidate, max-age=0"
+    return resp
 
 @app.route("/record_definition", methods=["POST"])
 def record_definition():
@@ -2402,6 +2456,16 @@ def setup_save():
     else:
         archive = False
     
+    if "BACKUP" in request.form and request.form["BACKUP"] == "on":
+        backup = True
+    else:
+        backup = False
+
+    if "BACKUP_ENCRYPT" in request.form and request.form["BACKUP_ENCRYPT"] == "on":
+        backup_encrypt = True
+    else:
+        backup_encrypt = False
+
     heket_config.save_config_value("HEKET_CONF_STRONG",conf_strong)
     heket_config.save_config_value("HEKET_CONF_IFFY_MIN",iffy_min)
     heket_config.save_config_value("HEKET_CONF_IFFY_MAX",iffy_max)
@@ -2415,6 +2479,8 @@ def setup_save():
     heket_config.save_config_value("HEKET_BOUT_MIN_CLIPS", bout_clips)
     heket_config.save_config_value("HEKET_BOUT_MAX_SILENT", bout_silence)
     heket_config.save_config_value("HEKET_ARCHIVE", str(archive))
+    heket_config.save_config_value("HEKET_BACKUP", str(backup))
+    heket_config.save_config_value("HEKET_BACKUP_ENCRYPT", str(backup))
     
     signal_pipeline()
     heket_config.reload()
@@ -2961,7 +3027,7 @@ def setup_storage_form(values={}, errors={}):
                 "required": False,
             }}, values, errors)
     
-    html += f'<script>function switchStorageBackend() {{ const type = document.getElementById("backend").value; document.getElementById("storage_fs_div").hidden = type !== "fs";  document.getElementById("storage_s3_div").hidden = type !== "s3" }} switchStorageBackend()</script>'
+    html += f'<script>function switchStorageBackend() {{ const type = document.getElementById("backend").value; document.getElementById("storage_fs_div").hidden = type !== "fs";  document.getElementById("storage_s3_div").hidden = type !== "s3"; document.getElementById("storage_azureblob_div").hidden = type !== "azureblob" }} switchStorageBackend()</script>'
     html += "<br><button type=\"submit\">Update</button>"
     html += "</form></div>"
     return html

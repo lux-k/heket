@@ -6,6 +6,8 @@ from pathlib import Path
 from dotenv import load_dotenv, set_key, unset_key
 import turtlepond.storage
 import json
+import heket_common
+
 VERSION = 0.27
 
 load_dotenv()
@@ -61,6 +63,9 @@ CONTRIB_DIR = os.path.join(REC_DIR, "contrib")
 UPLOAD_DIR = os.path.join(REC_DIR, "uploads")
 ARCHIVE_DIR = os.path.join(DATA_DIR, "archive")
 ARCHIVE = False
+BACKUP = False
+BACKUP_ENCRYPT = False
+BACKUP_ENCRYPT_KEY = None
 
 FILE_FORMAT = "%Y%m%d_%H%M%S.wav"
 MODEL_TYPES = ["mfcc_simple","mfcc_deltas","cnn_sg"]
@@ -108,6 +113,9 @@ def reload():
     global STORAGE_RCLONE
 
     global ARCHIVE
+    global BACKUP
+    global BACKUP_ENCRYPT
+    global BACKUP_ENCRYPT_KEY
     
     load_dotenv(CONFIG_FILE, override=True)
 
@@ -143,6 +151,18 @@ def reload():
     STORAGE_RCLONE = os.getenv("HEKET_STORAGE_RCLONE", "")
 
     ARCHIVE = os.getenv("HEKET_ARCHIVE", "False").strip().lower() == "true"
+    BACKUP = os.getenv("HEKET_BACKUP", "False").strip().lower() == "true"
+    BACKUP_ENCRYPT = os.getenv("HEKET_BACKUP_ENCRYPT", "False").strip().lower() == "true"
+
+    if BACKUP_ENCRYPT:
+        key_file = os.path.join(DATA_DIR,"backup_key.txt")
+        if not Path(key_file).is_file():
+            with open(key_file, "w", encoding="utf-8") as file:
+                file.write(heket_common.key_generate())
+
+        if Path(key_file).is_file():
+            with open(key_file, "r", encoding="utf-8") as file:
+                BACKUP_ENCRYPT_KEY = file.read()
 
 reload()
 
@@ -197,3 +217,9 @@ def get_alerts():
                 if len(l):
                     ALERTS.append(l)
     return ALERTS
+
+def get_rclone_env():
+    global STORAGE
+    env = {"RCLONE_CONFIG": "/dev/null", "PATH": os.environ.get("PATH",""), "HOME": os.environ.get("HOME","")}
+    env.update(STORAGE.rclone_env(remote_name='HEKET'))
+    return env

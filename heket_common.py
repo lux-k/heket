@@ -235,6 +235,13 @@ def db_setup():
     )
     """)
 
+    CONN.cursor().execute("""
+    CREATE TABLE IF NOT EXISTS app_state (
+        key TEXT PRIMARY KEY,
+        value TEXT NOT NULL
+    )
+    """)
+
     CONN.commit()
     CONN.close()
 
@@ -357,3 +364,19 @@ def obscure_gps_coordinate(coordinate=None, max_precision=1):
         return round(c, max_precision)
     except (ValueError, TypeError, OverflowError):
         return None
+
+def get_key(key):
+    CONN = get_db()
+    curr = CONN.cursor()
+    curr.execute("select value from app_state where key = ?", [key])
+    row = curr.fetchone()
+    if row is not None:
+        return row[0]
+    else:
+        return None
+
+def set_key(key, value):
+    CONN = get_db()
+    curr = CONN.cursor()
+    curr.execute("INSERT INTO app_state (key, value) vALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value", [key,str(value)])
+    CONN.commit()

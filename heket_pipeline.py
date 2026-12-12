@@ -22,6 +22,7 @@ from flask import Flask, send_file, send_from_directory, request, redirect, url_
 import math
 import re
 import shlex
+import pyzipper
 
 # ==== CONFIG ====
 import heket_config
@@ -78,6 +79,8 @@ def register_model(model):
 MODEL_ID = register_model(model)
 SOURCE_CFGS = {}
 METRIC_CACHE = {}
+BACKUP_THREAD = None
+BACKUP_THREAD_LOCK = threading.Lock()
 
 def get_metric_id(metric, method, version):
     global METRIC_CACHE
@@ -520,6 +523,15 @@ def do_maintenance():
         for label in list(SOURCE_CFGS[source]["bouts"]):
             bout_close(source_id=source,label=label)
 
+    last_backup = heket_common.get_key('backup.last_backup')
+    if last_backup is None:
+        last_backup = 0
+    else:
+        last_backup = int(last_backup)
+
+    if last_backup + 24 * 3600 < turtlepond.dates.get_epoch():
+        system_backup()
+
 def start_acquisition(source):
     global SOURCE_CFGS
 
@@ -528,11 +540,95 @@ def start_acquisition(source):
                 sys.executable, "heket_acquire.py", str(source),
             ])
 
+def system_backup():
+    global BACKUP_THREAD
+    global BACKUP_THREAD_LOCK
+
+    with BACKUP_THREAD_LOCK:
+        if BACKUP_THREAD is None or not BACKUP_THREAD.is_alive():
+            BACKUP_THREAD = threading.Thread(target=system_backup_runner, daemon=True)
+            BACKUP_THREAD.start()
+        else:
+            notify_web(topic="notification", data={"message": "Backup already running"})
+
+def system_backup_runner():
+    notify_web(topic="notification", data={"message": "Beginning system backup..."})    
+    base_dir = os.path.join(heket_config.DATA_DIR, 'backup')
+    date = datetime.now().isoformat()[:19].replace(":","_")
+    backup_dir = os.path.join(base_dir, str(datetime.now().year), str(datetime.now().month))
+    os.makedirs(backup_dir, exist_ok=True)
+    print("Initializing backup to", backup_dir)
+
+    #these paths are backed up to the cloud but NOT encrypted
+    #and the destination is treated as immutable... nothing is deleted
+    bup_paths = [heket_config.LABELED_DIR, heket_config.CUSTOM_MODEL_DIR]
+
+    #generate a listing of the current files
+    files = []
+
+    for p in bup_paths:
+        path = Path(p)
+
+        if path.exists():
+            for content in path.rglob("*"):
+                if content.is_file():
+                    files.append(str(content.relative_to(heket_config.DATA_DIR)))
+
+    manifest_file = os.path.join(backup_dir,"manifest")
+
+    with open(manifest_file, "w", encoding="utf-8") as file:
+        file.write("\n".join(files))
+
+    env = heket_config.get_rclone_env()
+
+    #backup the paths
+    for p in bup_paths:
+        com = [ "rclone", "copy", "--immutable", p, os.path.join(env.get("REMOTE"), "backup", Path(p).relative_to(heket_config.DATA_DIR)),
+                #"--transfers=1", "--max-transfer=1b", "--cutoff-mode=soft",
+                "--stats", "1m", "--stats-one-line", "--log-level", "INFO",
+                *shlex.split(heket_config.STORAGE_RCLONE or "") ]
+        print(com)
+        subprocess.run(com, check=True,env=env)
+
+    db_file = os.path.join(backup_dir,Path(heket_config.DB_FILE).name)
+    heket_common.delete_file(db_file)
+    heket_common.get_db().execute("VACUUM INTO ?", [db_file])
+
+    conf_file = os.path.join(backup_dir,Path(heket_config.CONFIG_FILE).name)
+    heket_common.delete_file(conf_file)
+    shutil.copy(heket_config.CONFIG_FILE,conf_file)
+
+    files = [db_file, conf_file, manifest_file]
+
+    with pyzipper.AESZipFile(os.path.join(backup_dir, "backup_" + date + ".zip"), "w", compression=pyzipper.ZIP_DEFLATED) as archive:
+        if heket_config.BACKUP_ENCRYPT_KEY:
+            archive.setpassword(heket_config.BACKUP_ENCRYPT_KEY.encode("utf-8"))
+            archive.setencryption(pyzipper.WZ_AES, nbits=256)
+
+        for f in files:
+            p = Path(f)
+            archive.write(p, arcname=p.name)
+            heket_common.delete_file(f)
+
+        override_dir = Path(os.path.join(heket_config.DATA_DIR, "override")) 
+
+        if override_dir.exists():
+            for path in override_dir.rglob("*"):
+                if path.is_file():
+                    archive.write(path, arcname=str(path.relative_to(heket_config.DATA_DIR)))
+
+    com =   ["rclone", "move", base_dir, os.path.join(env.get("REMOTE"),"backup","snapshots"),
+            "--stats", "1m", "--stats-one-line", "--log-level", "INFO",
+            *shlex.split(heket_config.STORAGE_RCLONE or "")]
+
+    subprocess.run(com, check=True, env=env)
+
+    notify_web(topic="notification", data={"message": "System backup complete."})
+    heket_common.set_key(key="backup.last_backup",value=turtlepond.dates.get_epoch())
+
 def start_archive():
     if heket_config.ARCHIVE:
-        env = {"RCLONE_CONFIG": "/dev/null", "PATH": os.environ.get("PATH",""), "HOME": os.environ.get("HOME","")}
-        env.update(heket_config.STORAGE.rclone_env(remote_name='HEKET'))
-
+        env = heket_config.get_rclone_env()
         return subprocess.Popen(
             [
                 "rclone", "move", heket_config.ARCHIVE_DIR, env.get("REMOTE"),
@@ -654,6 +750,10 @@ def api_reload_config():
 def api_reload_targets():
     return json.dumps(do_api_call("reload_targets"))
 
+@app.route("/backup", methods=["POST"])
+def api_backup():
+    return json.dumps(do_api_call("backup"))
+
 @app.route("/acquire_status", methods=["GET"])
 def acquire_status_get():
     global SOURCE_CFGS
@@ -684,6 +784,9 @@ def do_api_call(command, opts={}):
         elif command == "reload_targets":
             print("Reloading targets")
             TARGET_LABELS = cache_targets()            
+        elif command == "backup":
+            print("Starting manual backup")
+            system_backup()
     except Exception as e:
         ok = False
         msg = "Command failed"
