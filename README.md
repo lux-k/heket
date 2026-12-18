@@ -172,6 +172,37 @@ Configure the destination in **Setup → Storage**, enable **Archive** in **Gene
 
 **Format After Processing** is optional and destructive: it clears the field recorder's card after processing. Leave it disabled until you have verified the import and archival workflow with expendable test media. Maintain a separate backup of important Heket data, including its database, configuration and models; audio archival alone does not back up the installation.
 
+## Weather
+
+Associate environmental conditions with acoustic detections from live-streaming sources using Weather Underground or a locally hosted [Halocline](https://github.com/lux-k/halocline) instance.
+
+To enable weather integration, configure the **Weather Provider URL** in Heket's setup using the following URL template:
+
+```text
+http://server:port/wunderground/current?apiKey=XXXXXXX&format=json&numericPrecision=decimal&stationId=YYYYYY&units=m
+```
+
+Replace the following placeholders with values appropriate for your weather provider:
+
+- `server:port` — Weather provider hostname and port, if applicable.
+- `XXXXXXX` — API key.
+- `YYYYYY` — Weather station identifier.
+
+Ensure that the URL uses the appropriate protocol (`http` or `https`) and endpoint path for your weather provider. The `units=m` parameter requests weather measurements in metric units.
+
+## Notifications
+
+Heket can send notifications for events such as the onset of calling bouts. Pushover is the currently supported notification provider, though the modular notification architecture allows additional providers to be added with minimal effort.
+
+To enable notifications, configure the **Notification Provider** in Heket's setup using the following template:
+
+```text
+pushover://token=TTTTTTT&user=GGGGGGGG
+```
+
+- `TTTTTTT` — API key.
+- `GGGGGGGG` — Group or user ID to notify.
+
 ## Collecting additional observations
 
 Acoustic recordings are only part of the picture. You may want to record water chemistry, water levels, habitat changes, equipment maintenance or manual survey observations alongside them.

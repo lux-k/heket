@@ -248,12 +248,52 @@ async function editRecord(t, recordId) {
     return false;
 }
 
+
+async function exportDarwin() {
+    const detectionId = document.getElementById("share_detection_id").value;
+    const common_name = document.getElementById("dwc_common_name").value;
+    const scientific_name = document.getElementById("dwc_scientific_name").value;
+
+    const response = await fetch('/api/detections/export', {
+        method: 'POST',
+        headers: {
+            'Content-Type': 'application/json'
+        },
+        body: JSON.stringify({"meta_data":{"license": document.getElementById("dwc_license").value, "location": document.getElementById("dwc_location_disclosure").value,
+            "creator": document.getElementById("dwc_creator").value, "contact": document.getElementById("dwc_contact").value, "orcid": document.getElementById("dwc_orcid").value},
+
+            "detections": [ {"detectionId": detectionId, "common_name": document.getElementById("dwc_common_name").value, 
+                "scientific_name": document.getElementById("dwc_scientific_name").value, "remarks": document.getElementById("dwc_remarks").value,
+            "verification": document.getElementById("dwc_verification").value}]})
+    });
+
+    if (!response.ok) {
+        // Handle export failure
+        return;
+    }
+
+    const blob = await response.blob();
+    const url = URL.createObjectURL(blob);
+
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = 'heket-observation.zip';
+    a.click();
+
+    URL.revokeObjectURL(url);    
+
+}
+
 async function showShareDialog(detectionId) {
-//    document.getElementById("attachment_observation_id").value = observationId;
-//    document.getElementById("attachment_observation_text").innerHTML = new Date(document.getElementById(observationId + "_ts").value).toLocaleString() + "<br>" + document.getElementById(observationId + "_blurb").innerHTML
-//    await updateAttachmentList(observationId);
     await populateShareDialog(detectionId);
     document.getElementById("share_detection_dialog").showModal();
+}
+
+async function showDarwinExport(detectionId) {
+    document.getElementById('dwc_scientific_name').value = document.getElementById('share_species').innerHTML;
+    document.getElementById('dwc_common_name').value = document.getElementById('share_common_name').innerHTML;
+
+    document.getElementById("darwin_export_dialog").showModal();
 }
 
 async function populateShareDialog(detectionId) {
@@ -280,13 +320,13 @@ async function populateShareDialog(detectionId) {
     var h = "";
     h += "<select id=\"share_label_select\">";
     data.labels.forEach( entry => {
-        h += `<option value="${entry.species ?? "?"}">${entry.label}</option>`;
+        h += `<option value="${(entry.species + '|' + entry.common_name )?? "?"}">${entry.label}</option>`;
     });
     h += "</select><br>";
 
     div.innerHTML += h;
     
-    div.innerHTML += `Species: <div id="share_species" style="display: inline"></div><br>Captured: ${data.ts_formatted}<br><br><img src="/spectrogram/${data.detectionId}"><br><br><audio controls src=\"recordings/${data.file}\"></audio><br>`;
+    div.innerHTML += `Species: <span id="share_species" style="display: inline"></span><br>Common Name: <span id="share_common_name" style="display: inline"></span><br>Captured: ${data.ts_formatted}<br><br><img src="/spectrogram/${data.detectionId}"><br><br><audio controls src=\"recordings/${data.file}\"></audio><br>`;
     
     container.appendChild(div);
     
@@ -302,10 +342,11 @@ async function populateShareDialog(detectionId) {
                 entry => {entry.disabled = false;}
             ); 
         }
-        document.getElementById('share_species').innerHTML = document.getElementById('share_label_select').value ?? "?";
-        
-    };
 
+        var arr = document.getElementById('share_label_select').value.split("|");
+        document.getElementById('share_species').innerHTML = arr[0] ?? "?";
+        document.getElementById('share_common_name').innerHTML = arr[1] ?? "?";
+    };
 
     if (data.shared.length > 0) {
         data.shared.forEach(entry => {

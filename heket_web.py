@@ -15,7 +15,7 @@ import shutil
 from pathlib import Path
 import subprocess
 import signal
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 import tempfile
 import re
 import json
@@ -34,6 +34,10 @@ import turtlepond.html
 import sys
 import jmespath
 import io
+import csv
+import uuid
+import xml.etree.ElementTree as ET
+import zipfile
 
 LABEL_CANDS = []
 CUSTOM_MODELS = []
@@ -61,6 +65,7 @@ CAPS = None
 EXTERNS = True
 PACK_CACHE = []
 PACK_DL = False
+DWC_DEFAULTS = {}
 
 SHARES_IN_PROGRESS = {}
 
@@ -84,11 +89,12 @@ def sharing_ok():
     if EXTERNS is False:
         return False
 
-    if CAPS is None:
-        return False
+    if False:
+        if CAPS is None:
+            return False
 
-    if len(CAPS) == 0:
-        return False
+        if len(CAPS) == 0:
+            return False
 
     return True
 
@@ -158,6 +164,73 @@ def check_training():
         TRAINING = None
         update_models()    
 
+def update_dwc_defaults(new_vals=None):
+    global DWC_DEFAULTS
+    key = "dwc.defaults"
+    if new_vals is None:
+        db_vals = heket_common.get_key(key)
+        if db_vals is not None:
+            DWC_DEFAULTS = json.loads(db_vals)
+    else:
+        heket_common.set_key(key=key,value=json.dumps(new_vals))
+        DWC_DEFAULTS=new_vals
+
+def make_dwc_export_form():
+    global DWC_DEFAULTS
+
+    form =   {
+            "dwc_creator": {
+                "type": "text",
+                "label": "Creator/Organization",
+                "required": True,
+            },
+            "dwc_contact": {
+                "type": "text",
+                "label": "Contact email",
+                "required": True,
+            },
+            "dwc_orcid": {
+                "type": "text",
+                "label": "ORCID",
+                "required": True,
+            },
+            "dwc_scientific_name": {
+                "type": "text",
+                "label": "Scientific name",
+                "required": True,
+            },
+            "dwc_common_name": {
+                "type": "text",
+                "label": "Common name",
+                "required": True,
+            },
+            "dwc_verification": {
+                "type": "select",
+                "label": "Verification",
+                "required": True,
+                "options": ['Unverified', 'Human verified','Expert Verified']
+            },
+            "dwc_location_disclosure": {
+                "type": "select",
+                "label": "Location disclosure",
+                "required": True,
+                "options": ['Generalized', 'Precise', 'Excluded']
+            },
+            "dwc_license": {
+                "type": "select",
+                "label": "License",
+                "required": True,
+                "options": ['All rights reserved', 'CC0 1.0', 'CC BY 4.0', 'CC BY-NC 4.0']
+            },
+            "dwc_remarks": {
+                "type": "textarea",
+                "label": "Remarks",
+                "required": True,
+            },
+        }
+    html = turtlepond.html.render_fields(form,values=DWC_DEFAULTS)
+    return html
+
 def update_alerts():
     global ALERTS
     global ALERTS_CHECKED
@@ -174,6 +247,7 @@ update_labels()
 update_models()
 update_source_names()
 load_status_sources()
+update_dwc_defaults()
 print("Labels: ", LABEL_CANDS)
 print("Models: ", CUSTOM_MODELS)
 
@@ -233,7 +307,24 @@ SPDX-License-Identifier: AGPL-3.0-only
     
     </ul>
     <center>
-    <br><button type="button" onclick="shareDetection()">Share</button>  <button type="button" onclick="this.closest('dialog').close()">Cancel</button><br><br>
+    <br><button type="button" onclick="shareDetection()">Share</button>  <button type="button" onclick="showDarwinExport()">Export</button>  <button type="button" onclick="this.closest('dialog').close()">Close</button><br><br>
+    </form>
+
+    </center>
+    </form>
+</dialog>
+<dialog id="darwin_export_dialog">
+    <h2>Export Detection</h2>
+    <form>
+    <ul>
+
+"""
+
+    html += make_dwc_export_form()
+    html += """
+    </ul>
+    <center>
+    <br><button type="button" onclick="exportDarwin()">Export</button> <button type="button" onclick="this.closest('dialog').close()">Close</button><br><br>
     </form>
 
     </center>
@@ -997,6 +1088,270 @@ def record_delete(recordId):
 
     return {}
 
+def dict_to_tsv(records):
+    output = io.StringIO(newline="")
+
+    writer = csv.DictWriter(
+        output,
+        fieldnames=records[0].keys(),
+        delimiter="\t",
+        lineterminator="\n",
+        quoting=csv.QUOTE_MINIMAL
+    )
+
+    writer.writeheader()
+    for record in records:
+        writer.writerow(record)
+
+    return output.getvalue()
+
+@app.route("/api/detections/export", methods=["POST"])
+def detections_export():
+    data = request.get_json()
+
+    DWC_NS = "http://rs.tdwg.org/dwc/terms/"
+
+    LICENSE_MAP = {
+        "CC0 1.0": "https://creativecommons.org/publicdomain/zero/1.0/",
+        "CC BY 4.0": "https://creativecommons.org/licenses/by/4.0/",
+        "CC BY-NC 4.0": "https://creativecommons.org/licenses/by-nc/4.0/",
+        "All rights reserved": "All rights reserved"
+    }
+
+    occs = []
+    multi = []
+
+    for r in data["detections"]:
+        dataGen = None
+        detection = detection_get(r["detectionId"])
+        if data["meta_data"]["location"] == "Excluded":
+            detection["latitude"] = None
+            detection["longitude"] = None
+            dataGen = "GPS coordinates withheld"
+        elif data["meta_data"]["location"] == "Generalized":
+            detection["latitude"] = heket_common.obscure_gps_coordinate(detection["latitude"])
+            detection["longitude"] = heket_common.obscure_gps_coordinate(detection["longitude"])
+            dataGen = "Rounded GPS coordinates to 1 decimal place"
+
+        print(detection)
+        row = {"occurrenceID": 'urn:uuid:' + str(uuid.uuid4()), "basisOfRecord": "MachineObservation", "scientificName": r["scientific_name"], "vernacularName": r["common_name"], "eventDate": datetime.fromtimestamp(detection["ts"], tz=timezone.utc).isoformat().replace("+00:00", "Z"),
+               "decimalLatitude":detection["latitude"], "decimalLongitude":detection["longitude"], "geodeticDatum": "WGS84", "locationID": detection["source"], "samplingProtocol": "Passive acoustic monitoring", "occurrenceStatus": "present",
+               "identificationVerificationStatus": r["verification"], "occurrenceRemarks": r["remarks"], "dataGeneralizations": dataGen}
+        print(row)
+        occs.append(row)
+        row = {"coreid": row["occurrenceID"], "identifier": 'urn:uuid:' + str(uuid.uuid4()), "type": "Sound", "format": "audio/wav", "accessURI":"media/" + detection["file"],"description":"Original " + str(detection["duration"]) + " second acoustic detection segment",
+               "creator": data["meta_data"]["creator"], "license": LICENSE_MAP[data["meta_data"]["license"]]}
+        multi.append(row)
+        print(row)
+
+    occurrence_tsv = dict_to_tsv(occs)
+    multimedia_tsv = dict_to_tsv(multi)
+
+    print(occurrence_tsv)
+#{'meta_data': {'license': 'CC BY-NC 4.0', 'location': 'Precise', 'creator': 'a1', 'contact': 'b2', 'orcid': 'c3'}, 'detections': [{'detectionId': '8624', 'common_name': 'American Bullfrog', 'scientific_name': 'Lithobates catesbeianus', 'remarks': '', 'verification': 'Unverified'}]}
+#{'detectionId': '8624', 'labels': [{'label': 'american_bullfrog', 'species': 'Lithobates catesbeianus', 'common_name': 'American Bullfrog'}], 'ts': 1796943760, 'ts_formatted': 'Thu Dec 10 23:02:40 2026', 'file': '1_20261210_230240.wav', 'shareable': [], 'shared': [], 'slices': {15951: {'offset': 0.0, 'duration': 15.0, 'labeled': None}}, 'latitude': 39.82595301257835, 'longitude': -75.0611624183685}
+
+    root = ET.Element("archive", {
+        "xmlns": "http://rs.tdwg.org/dwc/text/",
+        "metadata": "eml.xml"
+    })
+
+    core = ET.SubElement(root, "core", {
+        "encoding": "UTF-8",
+        "fieldsTerminatedBy": r"\t",
+        "linesTerminatedBy": r"\n",
+        "fieldsEnclosedBy": '"',
+        "ignoreHeaderLines": "1",
+        "rowType": DWC_NS + "Occurrence"
+    })
+
+    files = ET.SubElement(core, "files")
+    ET.SubElement(files, "location").text = "occurrence.txt"
+
+    ET.SubElement(core, "id", {
+        "index": str(list(occs[0]).index("occurrenceID"))
+    })
+
+    for index, field in enumerate(occs[0]):
+        ET.SubElement(core, "field", {
+            "index": str(index),
+            "term": DWC_NS + field
+        })
+
+    DC_NS = "http://purl.org/dc/terms/"
+    AC_NS = "http://rs.tdwg.org/ac/terms/"
+
+    multimedia_terms = {
+        "identifier": DC_NS + "identifier",
+        "type": DC_NS + "type",
+        "format": DC_NS + "format",
+        "accessURI": AC_NS + "accessURI",
+        "description": DC_NS + "description",
+        "creator": DC_NS + "creator",
+        "license": DC_NS + "license"
+    }
+
+    extension = ET.SubElement(root, "extension", {
+        "encoding": "UTF-8",
+        "fieldsTerminatedBy": r"\t",
+        "linesTerminatedBy": r"\n",
+        "fieldsEnclosedBy": '"',
+        "ignoreHeaderLines": "1",
+        "rowType": AC_NS + "Multimedia"
+    })
+
+    files = ET.SubElement(extension, "files")
+    ET.SubElement(files, "location").text = "multimedia.txt"
+
+    ET.SubElement(extension, "coreid", {
+        "index": str(list(multi[0]).index("coreid"))
+    })
+
+    for index, field in enumerate(multi[0]):
+        if field != "coreid":
+            ET.SubElement(extension, "field", {
+                "index": str(index),
+                "term": multimedia_terms[field]
+            })
+            
+    ET.indent(root, space="    ")
+    meta_xml = ET.tostring(
+        root,
+        encoding="utf-8",
+        xml_declaration=True
+    )
+
+    # Map these to Heket
+    creator = data["meta_data"]["creator"]
+    email = data["meta_data"]["contact"]
+    orcid = data["meta_data"]["orcid"]
+    license_uri = LICENSE_MAP[data["meta_data"]["license"]]
+    license_name = data["meta_data"]["license"]
+
+    publication_date = datetime.now(timezone.utc).date().isoformat()
+
+    EML_NS = "https://eml.ecoinformatics.org/eml-2.2.0"
+    XSI_NS = "http://www.w3.org/2001/XMLSchema-instance"
+
+    ET.register_namespace("eml", EML_NS)
+    ET.register_namespace("xsi", XSI_NS)
+
+    root = ET.Element(f"{{{EML_NS}}}eml", {
+        "packageId": occs[0]["occurrenceID"],
+        "system": "Heket",
+        f"{{{XSI_NS}}}schemaLocation": (
+            f"{EML_NS} "
+            f"{EML_NS}/eml.xsd"
+        )
+    })
+    dataset = ET.SubElement(root, "dataset")
+
+    # Title
+    ET.SubElement(dataset, "title").text = (
+        f"Heket Acoustic Observation - "
+        f"{occs[0]['scientificName']} - "
+        f"{occs[0]['eventDate'][:10]}"
+    )
+
+    # Creator
+    element = ET.SubElement(dataset, "creator")
+    ET.SubElement(element, "organizationName").text = creator
+
+    if email:
+        ET.SubElement(element, "electronicMailAddress").text = email
+
+    if orcid:
+        ET.SubElement(element, "userId", {
+            "directory": "https://orcid.org"
+        }).text = orcid
+
+    # Publication date and language
+    ET.SubElement(dataset, "pubDate").text = publication_date
+    ET.SubElement(dataset, "language").text = "eng"
+
+    # Abstract
+    abstract = ET.SubElement(dataset, "abstract")
+    ET.SubElement(abstract, "para").text = (
+        "An acoustic observation exported from Heket, "
+        "a passive acoustic monitoring and classification platform. "
+        "The archive contains occurrence metadata and the "
+        "associated acoustic recording."
+    )
+
+    # Keywords
+    keywords = ET.SubElement(dataset, "keywordSet")
+
+    for keyword in (
+        "Bioacoustics",
+        "Passive acoustic monitoring",
+        occs[0]["scientificName"]
+    ):
+        ET.SubElement(keywords, "keyword").text = keyword
+
+    # Intellectual rights
+    rights = ET.SubElement(dataset, "intellectualRights")
+
+    ET.SubElement(rights, "para").text = (
+        f"{license_name}: {license_uri}"
+        if license_uri != license_name
+        else license_name
+    )
+
+    # Contact
+    contact = ET.SubElement(dataset, "contact")
+    ET.SubElement(contact, "organizationName").text = creator
+
+    if email:
+        ET.SubElement(contact, "electronicMailAddress").text = email
+
+    # Methods
+    methods = ET.SubElement(dataset, "methods")
+    step = ET.SubElement(methods, "methodStep")
+    description = ET.SubElement(step, "description")
+
+    ET.SubElement(description, "para").text = (
+        "Acoustic recordings were acquired through passive "
+        "acoustic monitoring and processed using Heket's "
+        "acoustic classification pipeline. The associated "
+        "occurrence record describes the exported detection."
+    )
+
+    # Serialize
+    ET.indent(root, space="    ")
+
+    eml_xml = ET.tostring(
+        root,
+        encoding="utf-8",
+        xml_declaration=True
+    )
+
+    archive = io.BytesIO()
+
+    with zipfile.ZipFile(
+        archive, "w", compression=zipfile.ZIP_DEFLATED
+    ) as z:
+        z.writestr("meta.xml", meta_xml)
+        z.writestr("eml.xml", eml_xml)
+        z.writestr("occurrence.txt", occurrence_tsv)
+        z.writestr("multimedia.txt", multimedia_tsv)
+        for r in multi:
+            z.write(os.path.join(heket_config.REC_DIR,"processed",Path(r["accessURI"]).name), arcname=r["accessURI"])
+
+    archive.seek(0)
+
+    data = data["meta_data"]
+    sticky = {"dwc_license": data["license"], "dwc_location_disclosure": data["location"], "dwc_creator": data["creator"], "dwc_contact": data["contact"],
+              "dwc_orcid": data["orcid"]}
+
+    update_dwc_defaults(sticky)
+
+    return send_file(
+        archive,
+        mimetype="application/zip",
+        as_attachment=True,
+        download_name="heket-observation.zip"
+    )
+
 @app.route("/api/heket", methods=["GET"])
 def heket_get():
     conn = get_db()
@@ -1444,17 +1799,17 @@ def detection_get(detectionId):
 
     rec = int(detectionId)
 
-    cur.execute(f"""SELECT detections.id, detections.recorded_ts, file, sources.lat, sources.lon FROM detections 
+    cur.execute(f"""SELECT detections.id, detections.recorded_ts, file, sources.lat, sources.lon, sources.name, detections.duration FROM detections 
         join sources on detections.source_id = sources.source_id
         WHERE detections.id = ?""",[detectionId])
 
     rows = cur.fetchall()
 
-    cur.execute(f"""select distinct coalesce(labeled, prediction), cmd.latin_name from detection_slices ds left join class_metadata cmd on cmd.label_name = coalesce(labeled, prediction) where detection_id = ? order by labeled""", [detectionId])
+    cur.execute(f"""select distinct coalesce(labeled, prediction), cmd.latin_name, cmd.common_name from detection_slices ds left join class_metadata cmd on cmd.label_name = coalesce(labeled, prediction) where detection_id = ? order by labeled""", [detectionId])
     rows2 = cur.fetchall()
     labels = []
     for r in rows2:
-        labels.append({"label": r[0], "species": r[1]})
+        labels.append({"label": r[0], "species": r[1], "common_name": r[2]})
 
     cur.execute(f"""select slice_id, offset, duration, labeled from detection_slices where detection_id = ? order by labeled""", [detectionId])
     rows2 = cur.fetchall()
@@ -1477,7 +1832,7 @@ def detection_get(detectionId):
                 shareable.append( {"name": share_cfg[k]["name"], "value": k, "warning": share_cfg[k]["privacy_warning"], "class": share_cfg[k].get("class","")})
 
     result = {"detectionId": detectionId, "labels": labels, "ts": rows[0][1], "ts_formatted": turtlepond.dates.epoch_to_local(rows[0][1]),
-             "file": rows[0][2], "shareable": shareable, "shared": shared, "slices": slices, "latitude": rows[0][3], "longitude": rows[0][4]}
+             "file": rows[0][2], "shareable": shareable, "shared": shared, "slices": slices, "latitude": rows[0][3], "longitude": rows[0][4], "source": rows[0][5], "duration": rows[0][6]}
 
     return result
 
@@ -1485,7 +1840,8 @@ def share_conf():
     return {"inaturalist": {"provider": "inaturalist", "name": "iNaturalist", "url": lambda x: f"https://www.inaturalist.org/observations/{x}", "class": "share-requires-species",
                              "share_fn": share_inaturalist, "privacy_warning":"Includes the detection audio, date/time, precise latitude and longitude but with iNaturalist's geoprivacy `obscured` applied and reported species."},
             "turtlepond": {"provider": "turtlepond", "name": "TurtlePond.us", "url": lambda x: "", "share_fn": share_turtlepond,
-                           "privacy_warning": "Includes the detection audio, date/time, obscured latitude and longitude (rounded to 1 decimal place), label and reported species."}}
+                           "privacy_warning": "Includes the detection audio, date/time, obscured latitude and longitude (rounded to 1 decimal place), label and reported species."},
+                    }
 
 @app.route("/detection_delete", methods=["GET"])
 def detection_delete_web():
@@ -3062,3 +3418,10 @@ def storage_save():
 if __name__ == "__main__":
     start_background_services()
     app.run(host="0.0.0.0", port=5000, threaded=True)
+
+"""
+
+
+validate
+https://www.gbif.org/tools/data-validator
+"""
