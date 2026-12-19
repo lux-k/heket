@@ -2353,6 +2353,7 @@ def setup(values=None,errors=None):
     html += f"<tr><td>Notification Provider:</td><td><input name=\"NOTIFICATION_PROVIDER\" size=\"{long_size}\" value=\"{heket_config.NOTIFICATION_PROVIDER}\"></td></tr>"
     html += f"<tr><td>Bout Miniumum Detections:</td><td><input name=\"BOUT_MIN_CLIPS\" size=\"5\" value=\"{heket_config.BOUT_MIN_CLIPS}\"></td></tr>"
     html += f"<tr><td>Bout Maximum Silence (s):</td><td><input name=\"BOUT_MAX_SILENT\" size=\"5\" value=\"{heket_config.BOUT_MAX_SILENT}\"></td></tr>"
+    html += f"<tr><td>Data Access Layer (Datasette):</td><td><input type=\"checkbox\" name=\"DATA_ACCESS\" value=\"on\" {'checked' if heket_config.DATA_ACCESS else ''}></td></tr>"
     html += "<tr><td colspan=\"2\"><br><i>These options require configured storage.</i></td><tr>"
     html += f"<tr><td valign=\"top\">Backups (Configuration, Labeled Corpus, etc.):</td><td><input id=\"backup_checkbox\" type=\"checkbox\" name=\"BACKUP\" value=\"on\" {'checked' if heket_config.BACKUP else ''}><br>Snapshots may contain credentials or sensitive information depending on your configuration.</td></tr>"
     html += f"<tr id=\"backup_encrypt_div\"><td valign=\"top\">Snapshot Encryption:</td><td><input id=\"backup_checkbox\" type=\"checkbox\" name=\"BACKUP_ENCRYPT\" value=\"on\" {'checked' if heket_config.BACKUP_ENCRYPT else ''}><br>Encrypted snapshots require a recovery key. Loss of the key will prevent recovery.<br>See the Maintenance tab for key management.</td></tr>"
@@ -2792,6 +2793,12 @@ def turtlepond_manage():
     except Exception as e:
         return make_page(title="Management Failed", content="<h1>Management Failed</h1>Please try again later.")
 
+def checkbox_to_bool(name):
+    if name in request.form and request.form[name] == "on":
+        return True
+    else:
+        return False
+
 @app.route("/setup_save", methods=["POST"])
 def setup_save():
     conf_strong = request.form["CONF_STRONG"]
@@ -2807,20 +2814,11 @@ def setup_save():
     bout_clips = request.form["BOUT_MIN_CLIPS"]
     bout_silence = request.form["BOUT_MAX_SILENT"]
 
-    if "ARCHIVE" in request.form and request.form["ARCHIVE"] == "on":
-        archive = True
-    else:
-        archive = False
     
-    if "BACKUP" in request.form and request.form["BACKUP"] == "on":
-        backup = True
-    else:
-        backup = False
-
-    if "BACKUP_ENCRYPT" in request.form and request.form["BACKUP_ENCRYPT"] == "on":
-        backup_encrypt = True
-    else:
-        backup_encrypt = False
+    archive = checkbox_to_bool('ARCHIVE')
+    backup =  checkbox_to_bool('BACKUP')
+    backup_encrypt =  checkbox_to_bool('BACKUP_ENCRYPT')
+    data_access =  checkbox_to_bool('DATA_ACCESS')
 
     heket_config.save_config_value("HEKET_CONF_STRONG",conf_strong)
     heket_config.save_config_value("HEKET_CONF_IFFY_MIN",iffy_min)
@@ -2836,7 +2834,8 @@ def setup_save():
     heket_config.save_config_value("HEKET_BOUT_MAX_SILENT", bout_silence)
     heket_config.save_config_value("HEKET_ARCHIVE", str(archive))
     heket_config.save_config_value("HEKET_BACKUP", str(backup))
-    heket_config.save_config_value("HEKET_BACKUP_ENCRYPT", str(backup))
+    heket_config.save_config_value("HEKET_BACKUP_ENCRYPT", str(backup_encrypt))
+    heket_config.save_config_value("HEKET_DATA_ACCESS", str(data_access))
     
     signal_pipeline()
     heket_config.reload()

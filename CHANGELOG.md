@@ -1,8 +1,34 @@
-# Heket 0.27 — release notes (draft)
+# Heket Release Notes
+
+## v0.28
+
+This release expands Heket's operational readiness with backup and recovery capabilities, Darwin Core exports, and a data access layer powered by Datasette.
+
+### Backup and Recovery
+- Heket can be configured to back up its database, configuration, custom override code, and labeled acoustic corpus.
+- Optional AES-256 encryption can be applied to recovery archives.
+- The backed-up corpus is treated as immutable, with new files added but existing files retained.
+- A recovery script is provided to reconstruct an installation from a recovery snapshot without overwriting an existing installation.
+- Backup and recovery require a storage provider to be configured in Heket.
+
+### Darwin Core Exports
+- Individual detections can be exported as Darwin Core archives.
+- Existing detection metadata is automatically mapped to the appropriate Darwin Core terms.
+- The associated WAV file is embedded in the ZIP archive. Note that GBIF's data validator expects multimedia resources to be referenced by externally accessible URLs. Public hosting of recordings is outside the scope of this feature.
+- Supplemental metadata not maintained by Heket, such as contributor information, ORCID, licensing, and location disclosure preferences, is remembered between exports.
+
+### Data Access Layer
+- Heket includes an optional Datasette service that provides independent, read-only access to Heket's database.
+- Datasette supports interactive SQL queries and programmatic data access through JSON and CSV endpoints, enabling integration with external analytical tools.
+- The service is managed by Heket's process supervisor.
+- Initial database contention testing has been successful, although extensive testing under large-scale analytical workloads has not yet been performed. Please open a GitHub issue if you encounter problems.
+- The service binds to port 8001 on the same IP address as Heket.
+
+## v0.27
 
 This release expands Heket's support for field recorder workflows, original audio preservation, local acoustic analysis and user-defined observations.
 
-## Custom records
+### Custom records
 
 - Import portable JSON record definitions and create forms for environmental measurements, field observations or other supporting information.
 - Associate records with an individual audio source or the entire Heket installation.
@@ -10,7 +36,7 @@ This release expands Heket's support for field recorder workflows, original audi
 - Manage record definitions in Setup, including enabling and disabling individual versions.
 - Generate or refine definitions using an external LLM and the published [Record Definition Specification](RECORD_DEFINITION_SPEC.md). AI is not required at form runtime.
 
-## Field acquisition and archival
+### Field acquisition and archival
 
 - Add removable-media acquisition status reporting and an SD card reader status widget.
 - Add optional formatting of recorder media after processing.
@@ -19,7 +45,7 @@ This release expands Heket's support for field recorder workflows, original audi
 - Add rclone as a dependency and supervise the archival process from the pipeline.
 - Correct numeric handling of source latitude and longitude.
 
-## Acoustic analysis and extensibility
+### Acoustic analysis and extensibility
 
 - Add a classifier-only demonstration mode.
 - Add an experimental RMS-based interestingness metric to help prioritize uncertain recordings for review.
@@ -27,13 +53,13 @@ This release expands Heket's support for field recorder workflows, original audi
 - Correct low-confidence predictions appearing in calling bouts.
 - Display per-class detection, labeling and contribution counts.
 
-## Interface and dependencies
+### Interface and dependencies
 
 - Reorganize Setup into tabs and add source information and record dialogs.
 - Add JMESPath and Jedison for observation summaries and form rendering.
 - Adopt AGPL-3.0-only licensing for Heket.
 
-## Deployment notes
+### Deployment notes
 
 Native installations need rclone for archival; removable-media formatting also depends on the host-side utilities and permissions established by the installer. Review the updated installation instructions before deploying.
 

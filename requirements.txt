@@ -9,7 +9,8 @@ tensorflow ; platform_machine == "aarch64"
 requests
 gunicorn
 gevent
-turtlepond @ git+https://github.com/lux-k/turtlepond.git@v0.1.7
+turtlepond @ git+https://github.com/lux-k/turtlepond.git@v0.1.8
 guano
 jmespath
 pyzipper
+datasette

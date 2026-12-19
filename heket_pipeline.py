@@ -640,7 +640,20 @@ def start_archive():
     else:
         print("Archive disabled.")
         return None
-    
+
+def start_data_layer():
+    #datasette -h 0.0.0.0 -i /opt/frognet-app/data/results.db
+    if heket_config.DATA_ACCESS:
+        return subprocess.Popen(
+            [
+                "datasette", "-h", "0.0.0.0",
+                "-i", heket_config.DB_FILE
+            ],
+        )      
+    else:
+        print("Data layer disabled.")
+        return None
+
 # ==== MAIN LOOP ====
 def main():
     global reload_flag
@@ -664,6 +677,9 @@ def main():
 
         print("Starting archive...")
         archive = start_archive()
+
+        print("Starting data access layer...")
+        data_access = start_data_layer()
 
         try:
             while True:
@@ -699,6 +715,14 @@ def main():
                     heket_config.save_alert("⚠️ Web app failed")
                     web = start_web()
 
+                if not heket_config.DATA_ACCESS and data_access is not None:
+                    #data access was turned off
+                    print("Killing the data access layer")
+                    heket_common.kill_proc(data_access)
+                elif (data_access is None and heket_config.DATA_ACCESS) or (data_access is not None and data_access.poll() is not None):
+                    print("Restarting the data access layer")
+                    data_access = start_data_layer()
+
                 if reload_flag:
                     reload_config()
 
@@ -729,6 +753,7 @@ def main():
 
             heket_common.kill_proc(web)
             heket_common.kill_proc(archive)
+            heket_common.kill_proc(data_access)
 
             loop = False
 

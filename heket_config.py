@@ -81,6 +81,7 @@ STORAGE_BACKEND = None
 STORAGE_CFG = None
 STORAGE = None
 STORAGE_RCLONE = None
+DATA_ACCESS = None
 
 def reload():
     global CONFIG_FILE
@@ -116,6 +117,7 @@ def reload():
     global BACKUP
     global BACKUP_ENCRYPT
     global BACKUP_ENCRYPT_KEY
+    global DATA_ACCESS
     
     load_dotenv(CONFIG_FILE, override=True)
 
@@ -149,6 +151,8 @@ def reload():
     STORAGE_BACKEND = next(iter(STORAGE_CFG))
     STORAGE = turtlepond.storage.create(type=STORAGE_BACKEND, configuration=STORAGE_CFG[STORAGE_BACKEND])
     STORAGE_RCLONE = os.getenv("HEKET_STORAGE_RCLONE", "")
+
+    DATA_ACCESS = os.getenv("HEKET_DATA_ACCESS", "False").strip().lower() == "true"
 
     ARCHIVE = os.getenv("HEKET_ARCHIVE", "False").strip().lower() == "true"
     BACKUP = os.getenv("HEKET_BACKUP", "False").strip().lower() == "true"

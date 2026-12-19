@@ -213,6 +213,55 @@ You can create forms without programming by asking a general-purpose AI assistan
 
 See [Working with custom records](RECORDS.md) for the workflow and the [Record Definition Specification](RECORD_DEFINITION_SPEC.md) for the technical contract.
 
+## Backup and Recovery
+
+Heket supports scheduled and on-demand recovery snapshots to protect the configuration, database, custom overrides, trained models, and labeled acoustic corpus associated with an installation.
+
+Using rclone, Heket transfers labeled recordings and custom models to a configured storage destination, avoiding unnecessary duplication of previously uploaded assets. Timestamped recovery snapshots contain a consistent database backup, configuration files, and a manifest identifying the associated assets required for recovery. Snapshots can optionally be encrypted using AES-256.
+
+A recovery utility (`contrib/snapshot_recover.py`) is provided to reconstruct the backed-up environment, retrieving the required assets from remote storage and restoring them to a separate directory without overwriting an existing installation.
+
+Backup and recovery require a storage provider to be configured in Heket. This functionality is independent of original recording archival, allowing users to protect their accumulated labeling and classification work without duplicating their entire acoustic archive.
+
+## Darwin Core Exports
+
+Individual acoustic detections can be exported as Darwin Core Archives (DwC-A) directly from Heket's detection sharing interface.
+
+Heket maps available detection metadata into Darwin Core terms and allows users to provide supplemental information, including contributor details, ORCID, identification verification status, licensing, location disclosure preferences, and occurrence remarks.
+
+Frequently used export settings are retained between exports.
+
+The resulting ZIP archive contains:
+
+- Occurrence metadata
+- Multimedia metadata
+- Darwin Core archive descriptor (`meta.xml`)
+- Ecological Metadata Language document (`eml.xml`)
+- The associated WAV recording
+
+Exports are generated locally and do not require connectivity to TurtlePond.us or other external services.
+
+**Note:** The associated audio recording is embedded within the archive. GBIF's data validator expects multimedia resources to be referenced by externally accessible URLs. Public hosting of acoustic recordings and direct publication to GBIF are outside the scope of this feature.
+
+## Data Access Layer (Datasette)
+
+Heket includes an optional data access layer powered by Datasette, providing independent, read-only access to the local Heket database.
+
+Datasette allows researchers to explore acoustic detections, environmental observations, custom records, and other locally maintained data without being limited to Heket's predefined reports and visualizations.
+
+Capabilities include:
+
+- Interactive database exploration and filtering
+- Custom SQL queries
+- Programmatic access through JSON and CSV endpoints
+- Integration with external analytical tools such as R, Python, SAS, and Excel
+
+The service can be enabled through Heket's configuration interface and is managed by Heket's process supervisor. When enabled, Datasette listens on port `8001` on the same host as Heket.
+
+Like Heket's primary web interface, the data access layer is intended for trusted users within a private network. Operators should consider appropriate access controls before exposing the service externally.
+
+**Note:** Initial database contention testing has been successful, but performance under large-scale analytical workloads has not been extensively evaluated. Please open a GitHub issue if you encounter contention or performance problems.
+
 ## Sharing and privacy
 
 Sharing is optional. Review recordings and observations before contributing them outside your installation. Treat exact locations of sensitive species, volunteer contact information and incidental human speech as potentially sensitive information. Apply your organization's access, retention and disclosure policies.
