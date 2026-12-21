@@ -24,6 +24,18 @@ This release expands Heket's operational readiness with backup and recovery capa
 - Initial database contention testing has been successful, although extensive testing under large-scale analytical workloads has not yet been performed. Please open a GitHub issue if you encounter problems.
 - The service binds to port 8001 on the same IP address as Heket.
 
+### Species Enrichment
+- Introduces species enrichment using Wikipedia as the initial information provider.
+- Retrieves a representative species image, short descriptive extract, and licensing and attribution details with zero user configuration.
+- Available for any classification label with an associated scientific name, regardless of taxonomic group.
+- Caches successful and unsuccessful lookups locally to minimize external requests.
+- Designed to accommodate additional information providers in the future.
+
+### Change Observation Time for Forms
+- Allows users to specify or modify the date and time of an observation.
+- Defaults to the user's current local date and time when creating a new observation.
+- Supports retrospective entry of field observations and historical data.
+
 ## v0.27
 
 This release expands Heket's support for field recorder workflows, original audio preservation, local acoustic analysis and user-defined observations.

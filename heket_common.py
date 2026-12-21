@@ -242,6 +242,18 @@ def db_setup():
     )
     """)
 
+    CONN.cursor().execute("""
+    CREATE TABLE IF NOT EXISTS class_enrichment (
+        class_enrichment_id integer primary key autoincrement,
+        label_name TEXT not null,
+        source text not null,
+        last_update_ts int not null,
+        data TEXT NOT NULL,
+
+        unique (label_name, source)
+    )
+    """)
+
     CONN.commit()
     CONN.close()
 

@@ -105,7 +105,8 @@ document.getElementById('source_info_new_record').addEventListener('click', asyn
     var rec_def_id = parseInt(document.getElementById('record_form_record_def_id').value);
     var record_id = parseInt(document.getElementById('record_form_record_id').value);
 
-    const post = {"record_id": record_id, "source_id": source_id, "record_definition_id": rec_def_id, "record": data};
+    const post = {"record_id": record_id, "source_id": source_id, "record_definition_id": rec_def_id, "record": data,
+         "observed": document.getElementById('record_observed_datetime').value, "timezone": Intl.DateTimeFormat().resolvedOptions().timeZone};
 
     await fetch('/api/record', {
         method: 'POST',
@@ -128,7 +129,6 @@ async function source_info_change_record(value) {
     const res = await fetch("/api/record_definition/" + value);
     const data = await res.json();
 
-    //const module = await import('/web_assets/ext/jedison/jedison.js');
     const { default: Jedison } = await import('/web_assets/ext/jedison/jedison.js');
     //console.log(module);
 
@@ -144,7 +144,38 @@ async function source_info_change_record(value) {
         schema: data["definition"]
     });
 
+    const now = new Date();
+    now.setMinutes(now.getMinutes() - now.getTimezoneOffset());
+    document.getElementById('record_observed_datetime').value = now.toISOString().slice(0, 16);
+
     document.getElementById("record_dialog").showModal();
+}
+
+
+async function showSpeciesInfoDialog(class_id) {
+    const res = await fetch('/api/enrichment/wikipedia/'+class_id);
+    const data = await res.json();
+
+    document.getElementById('species_info_title').innerHTML = data["title"];
+
+    var html = "";
+    if (data["img_file"])
+        html += `<img src=\"/enrichment/wikipedia/${data['img_file']}\" style=\"float: left; max-width: 55%; height: auto; margin: 0 16px 12px 0;\">` ;
+
+    
+
+    if (data["extract"].startsWith("Information not found"))
+        html += "No species information available for this class.";
+    else
+        html += data["extract"] + `<br><br><smaller>Text from <a href=\"${data['url']}\">Wikipedia</a>, licensed under <a href=\"https://creativecommons.org/licenses/by-sa/4.0/\">CC BY-SA 4.0</a>.`
+
+    if (data["img_file"])
+        html += `<br>Photo: ${data['img_license']}`;
+
+    html += "</smaller>";
+
+    document.getElementById('species_info_writeup').innerHTML = html;
+    document.getElementById("species_info_dialog").showModal();
 }
 
 async function showSourceDialog(sourceId) {
@@ -244,6 +275,7 @@ async function editRecord(t, recordId) {
         data: data["data"]
     });
 
+    document.getElementById("record_observed_datetime").value = data["observed"];
     document.getElementById("record_dialog").showModal();
     return false;
 }

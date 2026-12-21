@@ -69,6 +69,8 @@ DWC_DEFAULTS = {}
 
 SHARES_IN_PROGRESS = {}
 
+
+
 if EXTERNS:
     def update_caps():
         global CAPS
@@ -348,19 +350,24 @@ SPDX-License-Identifier: AGPL-3.0-only
     <center><button type="button" onclick="this.closest('dialog').close()">Close</button></center>
 </dialog>
 <dialog id="record_dialog">
-    <h2><span id="record_form_action"</span> Record</h2>
+    <h2><span id="record_form_action"></span> Record</h2>
 
     <input type="hidden" id="record_form_source_id">
     <input type="hidden" id="record_form_record_def_id">
     <input type="hidden" id="record_form_record_id">
-
+    Observed <input type="datetime-local" id="record_observed_datetime" /><br><br>
     <div id="record_form"></div>
     <br>
+    <center>
     <button type="button" id="source_info_new_record">Save</button>  <button type="button" onclick="this.closest('dialog').close()">Cancel</button>
+    </center>
     </ul>
 </dialog>
-
-
+<dialog id="species_info_dialog" style="max-width: 700px">
+    <h2><span id="species_info_title"></span></h2>
+    <span id="species_info_writeup"></span><br><br>
+    <center><button  style="margin: 12px" type="button" onclick="this.closest('dialog').close()">Close</button></center>
+</dialog>
 """    
     messages = get_flashed_messages()
     messages[:0] = ALERTS
@@ -589,7 +596,8 @@ def make_detection_infoline( id, recorded, file, curated, weather, route=None, s
         if slice_filter is not None and not slice_filter(s):
             pass
         else:
-            f = f"{ label_to_name(s['prediction']) } ({s['confidence']:.2f}) "
+            class_name = s["prediction"]
+            f = f"<a onclick=\"showSpeciesInfoDialog('{s['prediction']}')\">{ label_to_name(s['prediction']) }</a> ({s['confidence']:.2f}) "
             match s["curation"]:
                 case None:
                     f += "&#10067;"
@@ -602,6 +610,7 @@ def make_detection_infoline( id, recorded, file, curated, weather, route=None, s
                 training = True
                 if s["labeled"] != s["prediction"]:
                     f += f"&#x2192; { label_to_name(s['labeled']) } "
+                    class_name = s["labeled"]
             findings.append(f)
 
     html += ", ".join(findings)
@@ -962,6 +971,10 @@ def assets(filename):
 def files(filename):
     return send_from_directory(heket_config.OUT_DIR, filename)
 
+@app.route("/enrichment/<path:filename>")
+def enrichment_files(filename):
+    return send_from_directory(os.path.join(heket_config.DATA_DIR, "cache", "enrichment"), filename)
+
 @app.route("/api/detections/<detectionId>/slices", methods=["GET"])
 def detection_slices_get(detectionId):
     detectionId = int(detectionId)
@@ -1019,12 +1032,12 @@ def record_get(recordId):
     conn = get_db()
     cur = conn.cursor()
 
-    cur.execute("""SELECT d.record_def_id, d.name, d.definition, r.data from record_definitions d inner join records r on d.record_def_id = r.record_def_id and r.record_id = ?""",[recordId])
+    cur.execute("""SELECT d.record_def_id, d.name, d.definition, r.data, r.observed_ts from record_definitions d inner join records r on d.record_def_id = r.record_def_id and r.record_id = ?""",[recordId])
     row = cur.fetchone()
 
     res = {}
     if row is not None:
-        res = {"record_id": recordId, "record": {"definition": json.loads(row[2]), "definition_id": row[0]}, "data": json.loads(row[3])}
+        res = {"record_id": recordId, "observed_ts": row[4], "observed": turtlepond.dates.epoch_to_local(epoch=row[4], format="%Y-%m-%dT%H:%M:%S"), "record": {"definition": json.loads(row[2]), "definition_id": row[0]}, "data": json.loads(row[3])}
 
     #print("res is", res)
     return res
@@ -1041,15 +1054,16 @@ def record_create():
     record_def_id = data["record_definition_id"]
     record_id = data["record_id"]
 
-#    print(sourceId, record_def_id, data)
+    #print(sourceId, record_def_id, data)
 
     conn = get_db()
     cur = conn.cursor()
 
     if record_id is not None:
-        cur.execute("""update records set modified_ts = ?, data=? where record_id = ?""",[turtlepond.dates.get_epoch(),json.dumps(data["record"]),record_id])
+        cur.execute("""update records set modified_ts = ?, data=?, observed_ts = ? where record_id = ?""",[turtlepond.dates.get_epoch(),json.dumps(data["record"]), turtlepond.dates.isodate_to_epoch(data["observed"],tz=data["timezone"]), record_id])
     else:
-        cur.execute("""insert into records (record_def_id, source_id, created_ts, observed_ts, data) values (?,?,?,?,?)""",[record_def_id,sourceId,turtlepond.dates.get_epoch(),turtlepond.dates.get_epoch(),json.dumps(data["record"])])
+        cur.execute("""insert into records (record_def_id, source_id, created_ts, observed_ts, data) values (?,?,?,?,?)""",
+                    [record_def_id,sourceId,turtlepond.dates.get_epoch(), turtlepond.dates.isodate_to_epoch(data["observed"], tz=data["timezone"]),json.dumps(data["record"])])
         record_id = cur.lastrowid
     conn.commit()
 
@@ -1062,7 +1076,7 @@ def records_get():
     conn = get_db()
     cur = conn.cursor()
 
-    sql = "select r.created_ts, r.data, r.record_id, d.jmes_succinct, d.name from records r inner join record_definitions d on r.record_def_id = d.record_def_id where "
+    sql = "select r.observed_ts, r.data, r.record_id, d.jmes_succinct, d.name from records r inner join record_definitions d on r.record_def_id = d.record_def_id where "
     if sourceId is None:
         sql += "source_id is null"
         cur.execute(sql)
@@ -3123,6 +3137,94 @@ def classifier_watcher():
             last_mod = curr_mod
         time.sleep(3)
 
+@app.route('/api/enrichment/wikipedia/<label_name>')
+def species_cache_wikipedia(label_name):
+    conn = get_db()
+    cur = conn.cursor()
+
+    src = 'wikipedia'
+    cur.execute("""select last_update_ts, data from class_enrichment where source =? and label_name = ?""", [src, label_name])
+    row = cur.fetchone()
+    if row is None or (row[0] + 86400 * 7) < turtlepond.dates.get_epoch():
+        #cache expired for this entry
+        print("Cache expired")
+
+        cache = {"title": label_name, "extract": "Information not found on Wikipedia.", "url": None}
+        try:
+            cur.execute("""select latin_name from class_metadata where label_name = ?""", [label_name])
+            row = cur.fetchone()
+            if row is not None:
+                wiki = requests.Session()
+
+                wiki.headers.update({
+                    "User-Agent": "Heket/" + str(heket_config.VERSION) + " (https://github.com/lux-k/heket)"
+                })
+
+                response = wiki.get(
+                    "https://en.wikipedia.org/w/api.php",
+                    params={
+                        "action": "query",
+                        "titles": row[0],
+                        "redirects": 1,
+                        "prop": "extracts|pageimages|info",
+                        "exintro": 1,
+                        "explaintext": 1,
+                        "pithumbsize": 400,
+                        "inprop": "url",
+                        "format": "json",
+                        "formatversion": 2
+                    },
+                    timeout=10
+                    )
+
+                response.raise_for_status()
+                data = response.json()
+
+                if "query" in data and "pages" in data["query"] and len(data["query"]["pages"]) > 0:
+                    cache = {"title": data["query"]["pages"][0]["title"], "extract": data["query"]["pages"][0]["extract"], "url": data["query"]["pages"][0]["fullurl"]}
+                    if "thumbnail" in data["query"]["pages"][0]:
+                        img = data["query"]["pages"][0]["pageimage"]
+                        thumbnail = data["query"]["pages"][0]["thumbnail"]["source"]
+
+                        response = wiki.get(
+                            "https://en.wikipedia.org/w/api.php",
+                            params = {
+                                "action": "query",
+                                "titles": f"File:{img}",
+                                "prop": "imageinfo",
+                                "iiprop": "extmetadata",
+                                "format": "json",
+                                "formatversion": 2
+                            },
+                            timeout=10
+                            )
+
+                        response.raise_for_status()
+
+                        data = response.json()
+                        cache["img_license"] = data["query"]["pages"][0]["imageinfo"][0]['extmetadata']["Credit"]["value"] + f", <a href=\"{data['query']['pages'][0]['imageinfo'][0]['extmetadata']['LicenseUrl']['value']}\">{data['query']['pages'][0]['imageinfo'][0]['extmetadata']['LicenseShortName']['value']}</a>."
+
+                        path = os.path.join(heket_config.DATA_DIR, "cache","enrichment",src)
+                        #print("Path=",path)
+                        os.makedirs(path, exist_ok=True)
+                        file_name = label_name + Path(img).suffix
+
+                        #print(thumbnail)
+                        response = wiki.get(thumbnail)
+                        response.raise_for_status()
+
+                        with open(os.path.join(path, file_name), "wb") as file:
+                            file.write(response.content)
+                        cache["img_file"] = file_name
+
+        except Exception as e:
+            print(e)
+
+        cur.execute("""insert into class_enrichment (source, label_name, last_update_ts, data) values (?,?,?,?) on conflict(source, label_name) do update set last_update_ts = excluded.last_update_ts, data = excluded.data""", ['wikipedia', label_name, turtlepond.dates.get_epoch(), json.dumps(cache)])
+        conn.commit()
+        return cache
+    else:
+        return json.loads(row[1])
 
 def classifier_demo_page(prediction=""):
     html = "<h1>Classifier Demo</h1><ul>Picture this being an app on a phone. The user either records live audio or finds a recorded clip on their phone.<br>I provided some frog clips below for convenience.</ul>"
@@ -3141,7 +3243,6 @@ def classifier_demo_page(prediction=""):
     html += "</ul>"
     
     return make_classifier_page(title="Test Heket", content=html)
-    
 
 @app.route('/heket/classifier_demo/', methods=['GET', 'POST'])
 def classifier_demo(prediction=""):
@@ -3413,14 +3514,6 @@ def storage_save():
         heket_config.reload()
         return redirect(url_for("setup_page"))
 
-
 if __name__ == "__main__":
     start_background_services()
     app.run(host="0.0.0.0", port=5000, threaded=True)
-
-"""
-
-
-validate
-https://www.gbif.org/tools/data-validator
-"""
