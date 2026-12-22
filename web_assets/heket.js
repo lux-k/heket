@@ -159,15 +159,19 @@ async function showSpeciesInfoDialog(class_id) {
     document.getElementById('species_info_title').innerHTML = data["title"];
 
     var html = "";
+    if (data["iucn_redlist_label"])
+        html += `<b>IUCN Red List status</b>: ${data['iucn_redlist_label']} (${data['iucn_redlist_abbr']})<br><br>`;
+
     if (data["img_file"])
         html += `<img src=\"/enrichment/wikipedia/${data['img_file']}\" style=\"float: left; max-width: 55%; height: auto; margin: 0 16px 12px 0;\">` ;
 
-    
-
     if (data["extract"].startsWith("Information not found"))
         html += "No species information available for this class.";
-    else
+    else {
         html += data["extract"] + `<br><br><smaller>Text from <a href=\"${data['url']}\">Wikipedia</a>, licensed under <a href=\"https://creativecommons.org/licenses/by-sa/4.0/\">CC BY-SA 4.0</a>.`
+        if (data["iucn_redlist_label"])
+            html += "<br>IUCN Red List status via Wikidata.";
+    }
 
     if (data["img_file"])
         html += `<br>Photo: ${data['img_license']}`;

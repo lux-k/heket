@@ -553,8 +553,98 @@ def make_weather(weather):
     if weather["rain_rate_mm"] > 0:
         html += "&#9748; Raining"
     else:
-        html += " Not raining"
+        html += "&nbsp;Not raining"
+
+    if "date_ts" in weather:
+        moon = moon_phase(turtlepond.dates.epoch_to_datetime(weather["date_ts"]))
+        html +=  f"<br>{moon['icon']} {moon['description']} ({moon['illumination']:.0%} illuminated)" 
+
     return html
+
+def moon_phase(dt: datetime = None) -> dict:
+    """
+    Returns approximate geocentric lunar phase, illumination,
+    phase description, and Unicode icon.
+    """
+    if dt is None:
+        dt = datetime.now(timezone.utc)
+
+    epoch = datetime(2000, 1, 1, 12, tzinfo=timezone.utc)
+    d = (dt - epoch).total_seconds() / 86400.0
+
+    def sin(x):
+        return math.sin(math.radians(x))
+
+    def cos(x):
+        return math.cos(math.radians(x))
+
+    # Mean orbital arguments (degrees)
+    Ls = (280.46646 + 0.98564736 * d) % 360
+    Ms = (357.52911 + 0.98560028 * d) % 360
+    Lm = (218.31645 + 13.17639648 * d) % 360
+    Mm = (134.96340 + 13.06499295 * d) % 360
+    D = (297.85019 + 12.19074912 * d) % 360
+    F = (93.27210 + 13.22935024 * d) % 360
+
+    # Corrected solar longitude
+    sun_lon = (
+        Ls
+        + 1.914602 * sin(Ms)
+        + 0.019993 * sin(2 * Ms)
+        + 0.000289 * sin(3 * Ms)
+    )
+
+    # Corrected lunar longitude
+    moon_lon = (
+        Lm
+        + 6.289 * sin(Mm)
+        + 1.274 * sin(2 * D - Mm)
+        + 0.658 * sin(2 * D)
+        + 0.214 * sin(2 * Mm)
+        - 0.186 * sin(Ms)
+        - 0.114 * sin(2 * F)
+        + 0.059 * sin(2 * D - 2 * Mm)
+        + 0.057 * sin(2 * D - Ms - Mm)
+        + 0.053 * sin(2 * D + Mm)
+        + 0.046 * sin(2 * D - Ms)
+        + 0.041 * sin(Ms - Mm)
+        - 0.035 * sin(D)
+        - 0.031 * sin(Ms + Mm)
+    )
+
+    # Approximate lunar latitude
+    moon_lat = (
+        5.128 * sin(F)
+        + 0.280 * sin(Mm + F)
+        + 0.277 * sin(Mm - F)
+        + 0.173 * sin(2 * D - F)
+    )
+
+    # Relative ecliptic longitude
+    angle = (moon_lon - sun_lon) % 360
+
+    phase = angle / 360.0
+    illumination = (1 - cos(angle) * cos(moon_lat)) / 2
+
+    phases = [
+        ("New Moon", "🌑"),
+        ("Waxing Crescent", "🌒"),
+        ("First Quarter", "🌓"),
+        ("Waxing Gibbous", "🌔"),
+        ("Full Moon", "🌕"),
+        ("Waning Gibbous", "🌖"),
+        ("Last Quarter", "🌗"),
+        ("Waning Crescent", "🌘")
+    ]
+
+    description, icon = phases[int(phase * 8 + 0.5) % 8]
+
+    return {
+        "phase": phase,
+        "illumination": illumination,
+        "description": description,
+        "icon": icon
+    }
 
 def label_to_name( label ):
     global NAME_CACHE
@@ -709,7 +799,7 @@ LIMIT ? OFFSET ?""", [heket_config.CONF_STRONG, 1, limit, (frog_page - 1) * limi
 
     for r in rows:
         html += f"<li>"
-        weather = {"temp_c": r[4], "humidity": r[5], "pressure_mb": r[6], "rain_rate_mm": r[7]}
+        weather = {"temp_c": r[4], "humidity": r[5], "pressure_mb": r[6], "rain_rate_mm": r[7], "date_ts": r[1]}
         html += make_detection(id = r[0], recorded = turtlepond.dates.epoch_to_local(r[1]), file = r[2], slices=detection_get_slices(r[0]),
                                 curated = r[3], weather = weather, slice_filter=lambda d: d["target"] == 1, source_id=r[8])
         html += "</li>"
@@ -839,7 +929,7 @@ LIMIT ? OFFSET ?""", [heket_config.CONF_STRONG, 1, limit, (frog_page - 1) * limi
 
     rows = cur.fetchall()
     for r in rows:
-        weather = {"temp_c": r[4], "humidity": r[5], "pressure_mb": r[6], "rain_rate_mm": r[7]}
+        weather = {"temp_c": r[4], "humidity": r[5], "pressure_mb": r[6], "rain_rate_mm": r[7], "date_ts": r[1]}
         html += f"<li>"
         html += make_detection(id = r[0], recorded = turtlepond.dates.epoch_to_local(r[1]), file = r[2], curated = r[3], weather=weather, source_id=r[8], 
                                 slices=detection_get_slices(r[0]), slice_filter=lambda d: d["confidence"] >= heket_config.CONF_IFFY_MIN and d["confidence"] <= heket_config.CONF_IFFY_MAX)
@@ -888,7 +978,7 @@ LIMIT ? OFFSET ?""", [heket_config.CONF_STRONG, 1, limit, (frog_page - 1) * limi
         html += "None found<br><br>"
 
     for r in rows:
-        weather = {"temp_c": r[4], "humidity": r[5], "pressure_mb": r[6], "rain_rate_mm": r[7]}
+        weather = {"temp_c": r[4], "humidity": r[5], "pressure_mb": r[6], "rain_rate_mm": r[7], "date_ts": r[1]}
         html += f"<li>"
         html += make_detection(id = r[0], recorded = turtlepond.dates.epoch_to_local(r[1]), file = r[2], curated = r[3], weather=weather, source_id=r[8], interesting={"score": r[9], "method": r[10], "version": r[11]},
                                 slices=detection_get_slices(r[0]), slice_filter=lambda d: d["confidence"] >= heket_config.CONF_IFFY_MIN and d["confidence"] <= heket_config.CONF_IFFY_MAX)
@@ -1979,7 +2069,7 @@ def review_event_page(review_id=0, detection_id=0):
             if "review_process" not in route:
                 route = url_for("review_process") + "?id=" + str(review_id)
 
-            weather = {"temp_c": r[4], "humidity": r[5], "pressure_mb": r[6], "rain_rate_mm": r[7]}
+            weather = {"temp_c": r[4], "humidity": r[5], "pressure_mb": r[6], "rain_rate_mm": r[7], "date_ts": r[1]}
             html += make_detection(id = r[0], recorded = turtlepond.dates.epoch_to_local(r[1]), file = r[2],curated=r[3], source_id=r[8],
                                     weather = weather, route=route, slices=detection_get_slices(r[0]))
             html += "</li><br>"
@@ -2015,7 +2105,8 @@ def class_save():
     else:
         sql_parms.append(class_id)
         cur.execute("""update class_metadata set label_name=?, latin_name=?, common_name=?, notes=?, target=? where class_id = ?""",sql_parms)
-
+    
+    cur.execute("""delete from class_enrichment where label_name = ?""", [class_name])
     conn.commit()
     conn.close()
     flash("Class specification saved")
@@ -2175,7 +2266,7 @@ def class_review():
     html += filter_html
     for r in rows:
         html += f"<li>"
-        weather = {"temp_c": r[4], "humidity": r[5], "pressure_mb": r[6], "rain_rate_mm": r[7]}
+        weather = {"temp_c": r[4], "humidity": r[5], "pressure_mb": r[6], "rain_rate_mm": r[7], "date_ts": r[1]}
         html += make_detection(id = r[0], recorded = turtlepond.dates.epoch_to_local(r[1]), file = r[2], curated = r[3], weather = weather,
                                 route=request.full_path, slices=detection_get_slices(r[0]), source_id=r[8],
                                slice_filter=lambda d: d["labeled"] == review_class or d["prediction"] == review_class)
@@ -3070,7 +3161,7 @@ def bout_review():
     html += filter_html
     for r in rows:
         html += f"<li>"
-        weather = {"temp_c": r[4], "humidity": r[5], "pressure_mb": r[6], "rain_rate_mm": r[7]}
+        weather = {"temp_c": r[4], "humidity": r[5], "pressure_mb": r[6], "rain_rate_mm": r[7], "date_ts": r[1]}
         html += make_detection(id = r[0], recorded = turtlepond.dates.epoch_to_local(r[1]), file = r[2], curated = r[6], weather=weather, route=request.full_path,
                                 slices=detection_get_slices(r[0]), source_id=r[8],
                                slice_filter=lambda d: d["bout_id"] == bout_id)
@@ -3166,7 +3257,8 @@ def species_cache_wikipedia(label_name):
                         "action": "query",
                         "titles": row[0],
                         "redirects": 1,
-                        "prop": "extracts|pageimages|info",
+                        "prop": "extracts|pageimages|info|pageprops",
+                        "ppprop": "wikibase_item",
                         "exintro": 1,
                         "explaintext": 1,
                         "pithumbsize": 400,
@@ -3182,6 +3274,7 @@ def species_cache_wikipedia(label_name):
 
                 if "query" in data and "pages" in data["query"] and len(data["query"]["pages"]) > 0:
                     cache = {"title": data["query"]["pages"][0]["title"], "extract": data["query"]["pages"][0]["extract"], "url": data["query"]["pages"][0]["fullurl"]}
+                    orig_data = data
                     if "thumbnail" in data["query"]["pages"][0]:
                         img = data["query"]["pages"][0]["pageimage"]
                         thumbnail = data["query"]["pages"][0]["thumbnail"]["source"]
@@ -3217,9 +3310,60 @@ def species_cache_wikipedia(label_name):
                             file.write(response.content)
                         cache["img_file"] = file_name
 
+                    data = orig_data
+                    if "pageprops" in  data["query"]["pages"][0] and "wikibase_item" in data["query"]["pages"][0]["pageprops"]:
+                        cache["wikibase_id"] = data["query"]["pages"][0]["pageprops"]["wikibase_item"]
+                        response = wiki.get(
+                            "https://www.wikidata.org/w/api.php",
+                            params={
+                                "action": "wbgetentities",
+                                "ids": cache["wikibase_id"],
+                                "props": "claims",
+                                "format": "json"
+                            },
+                            timeout=10
+                        )
+
+                        response.raise_for_status()
+                        data = response.json()
+
+                        if "P141" in data["entities"][cache["wikibase_id"]]["claims"]:
+                            #we found it
+                            pass
+                        elif "P12765" in data["entities"][cache["wikibase_id"]]["claims"]:
+                            #see if we're referred
+                            cache["wikibase_id"] = data["entities"][cache["wikibase_id"]]["claims"]["P12765"][0]["mainsnak"]["datavalue"]["value"]["id"]
+                            response = wiki.get(
+                                "https://www.wikidata.org/w/api.php",
+                                params={
+                                    "action": "wbgetentities",
+                                    "ids": cache["wikibase_id"],
+                                    "props": "claims",
+                                    "format": "json"
+                                },
+                                timeout=10
+                            )
+
+                            response.raise_for_status()
+                            data = response.json()
+
+                        IUCN_STATUS = {
+                            "Q211005":   ("LC", "Least Concern"),
+                            "Q719675":   ("NT", "Near Threatened"),
+                            "Q278113":   ("VU", "Vulnerable"),
+                            "Q96377276": ("EN", "Endangered"),
+                            "Q219127":   ("CR", "Critically Endangered"),
+                            "Q239509":   ("EW", "Extinct in the Wild"),
+                            "Q237350":   ("EX", "Extinct"),
+                            "Q3245245":  ("DD", "Data Deficient"),
+                            "Q3350324":  ("NE", "Not Evaluated"),
+                        }
+
+                        cache["iucn_redlist_abbr"], cache["iucn_redlist_label"] = IUCN_STATUS[ data["entities"][cache["wikibase_id"]]["claims"]["P141"][0]["mainsnak"]["datavalue"]["value"]["id"] ]
         except Exception as e:
             print(e)
 
+        print(cache)
         cur.execute("""insert into class_enrichment (source, label_name, last_update_ts, data) values (?,?,?,?) on conflict(source, label_name) do update set last_update_ts = excluded.last_update_ts, data = excluded.data""", ['wikipedia', label_name, turtlepond.dates.get_epoch(), json.dumps(cache)])
         conn.commit()
         return cache

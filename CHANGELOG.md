@@ -30,11 +30,15 @@ This release expands Heket's operational readiness with backup and recovery capa
 - Available for any classification label with an associated scientific name, regardless of taxonomic group.
 - Caches successful and unsuccessful lookups locally to minimize external requests.
 - Designed to accommodate additional information providers in the future.
+- Retrieves IUCN Red List status via Wikidata.
 
 ### Change Observation Time for Forms
 - Allows users to specify or modify the date and time of an observation.
 - Defaults to the user's current local date and time when creating a new observation.
 - Supports retrospective entry of field observations and historical data.
+
+### Approximate Lunar Phases
+- Displays the approximate moon phase and illumination below the weather.
 
 ## v0.27
 

@@ -190,6 +190,8 @@ Replace the following placeholders with values appropriate for your weather prov
 
 Ensure that the URL uses the appropriate protocol (`http` or `https`) and endpoint path for your weather provider. The `units=m` parameter requests weather measurements in metric units.
 
+Moon phases and illumination will be estimated based on the observation date.
+
 ## Notifications
 
 Heket can send notifications for events such as the onset of calling bouts. Pushover is the currently supported notification provider, though the modular notification architecture allows additional providers to be added with minimal effort.
