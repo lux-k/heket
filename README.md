@@ -264,6 +264,38 @@ Like Heket's primary web interface, the data access layer is intended for truste
 
 **Note:** Initial database contention testing has been successful, but performance under large-scale analytical workloads has not been extensively evaluated. Please open a GitHub issue if you encounter contention or performance problems.
 
+### Labeling Practice
+
+Heket provides an interactive learning tool that allows users to
+practice acoustic species identification using samples from the labeled
+corpus. Users are presented with acoustic samples and multiple-choice
+classification options, with immediate feedback on their selections.
+Multiple presentation modes allow users to develop their identification
+skills through audio and spectrogram interpretation.
+
+Labeling practice is designed as a formative learning experience rather
+than a scored assessment, helping users develop confidence in acoustic
+identification before participating in observation verification.
+
+### Site Publications
+
+Heket can generate self-contained educational websites from verified
+acoustic observations associated with a monitoring site. Publications
+allow visitors to discover the species documented at a location, learn
+about those species, listen to locally recorded calls, and view their
+associated spectrograms.
+
+Publications support site-specific customization of organizational
+branding, photographs, descriptive content, and other assets, making
+them suitable for conservation organizations, nature centers, educational
+institutions, and individual monitoring projects.
+
+Each publication is packaged as a portable archive containing static
+HTML, CSS, JavaScript, images, and audio resources. Publications can be
+hosted on any standard web server without requiring access to a running
+Heket installation. Programmatic retrieval through the Heket API allows
+external systems to automate publication updates.
+
 ## Sharing and privacy
 
 Sharing is optional. Review recordings and observations before contributing them outside your installation. Treat exact locations of sensitive species, volunteer contact information and incidental human speech as potentially sensitive information. Apply your organization's access, retention and disclosure policies.
