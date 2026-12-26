@@ -62,6 +62,8 @@ LABELED_DIR = os.path.join(REC_DIR, "labeled")
 CONTRIB_DIR = os.path.join(REC_DIR, "contrib")
 UPLOAD_DIR = os.path.join(REC_DIR, "uploads")
 ARCHIVE_DIR = os.path.join(DATA_DIR, "archive")
+CACHE_DIR = os.path.join(DATA_DIR, "cache")
+
 ARCHIVE = False
 BACKUP = False
 BACKUP_ENCRYPT = False

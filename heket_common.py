@@ -150,6 +150,13 @@ def db_setup():
     """)
 
     CONN.cursor().execute("""
+    CREATE TABLE IF NOT EXISTS sites (
+        site_id INTEGER PRIMARY KEY AUTOINCREMENT,
+        name TEXT
+    )
+    """)
+
+    CONN.cursor().execute("""
     CREATE TABLE IF NOT EXISTS sources (
         source_id INTEGER PRIMARY KEY AUTOINCREMENT,
         type text,
@@ -159,7 +166,12 @@ def db_setup():
         lon real,
         config text,
         updated_ts int,
-        retention_days int
+        retention_days int,
+        site_id INTEGER DEFAULT NULL,
+
+        FOREIGN KEY (site_id)
+            REFERENCES sites(site_id)
+            ON DELETE set null        
     )
     """)
 
@@ -221,17 +233,15 @@ def db_setup():
     CREATE TABLE IF NOT EXISTS records (
         record_id INTEGER PRIMARY KEY AUTOINCREMENT,
 		record_def_id int not null,
-        source_id int,
         observed_ts int not null,
         data text not null,
         created_ts int not null,
         modified_ts int,
+        record_type text,
+        record_type_id int not null,
 		
 		FOREIGN KEY (record_def_id)
-		REFERENCES record_definitions(record_def_id),
-
-        FOREIGN key (source_id)
-        references sources(source_id)
+		REFERENCES record_definitions(record_def_id)
     )
     """)
 
@@ -339,6 +349,16 @@ def slice_to_filename(label=None, file=None, duration=None, offset=None):
 
 def labels_get():
     return sorted([p.name for p in Path(heket_config.LABELED_DIR).iterdir() if p.is_dir()])
+
+def sites_get():
+    conn = get_db()
+    cur = conn.cursor()
+    cur.execute("select site_id, name from sites")
+    arr = []
+    for r in cur.fetchall():
+        arr.append( {"site_id": r[0], "name": r[1]} )
+
+    return arr
 
 def kill_proc(proc):
     if proc and proc.poll() is None:

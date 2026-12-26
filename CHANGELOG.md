@@ -40,6 +40,30 @@ This release expands Heket's operational readiness with backup and recovery capa
 ### Approximate Lunar Phases
 - Displays the approximate moon phase and illumination below the weather.
 
+### Labeling Practice
+- Introduces an interactive learning experience for practicing acoustic species identification using Heket's labeled corpus.
+- Presents acoustic samples alongside multiple-choice classification options with immediate feedback.
+- Supports different presentation modes, including audio and spectrograms.
+- Designed as a formative learning tool rather than a scored assessment.
+
+### Monitoring Sites
+- Introduces monitoring sites as a logical grouping of acoustic acquisition sources associated with a monitoring location.
+- Multiple sources can be associated with a single site.
+- Site association is optional and does not affect existing acoustic acquisition or classification workflows.
+- Sources can be reassigned between sites without modifying their underlying observations.
+- Provides the foundation for site-specific data access and publication.
+
+### Site Publications
+- Introduces the ability to generate self-contained educational websites from verified acoustic observations associated with a monitoring site.
+- Publications include a customizable landing page, a catalog of documented species, and individual species information pages.
+- Species pages incorporate descriptive information, photographs, locally recorded calls, spectrograms, and recording provenance.
+- Automatically incorporates available species enrichment information, including photographic licensing and attribution.
+- Supports site-specific customization of organizational branding, photographs, descriptive content, and publication assets.
+- Uses responsive layouts suitable for desktop and mobile devices.
+- Publications are generated as portable archives containing static HTML, CSS, JavaScript, images, and audio resources.
+- Generated publications can be hosted independently on standard web servers without requiring access to a running Heket installation.
+- Supports programmatic publication retrieval through the Heket API, enabling external systems to automate publication updates.
+
 ## v0.27
 
 This release expands Heket's support for field recorder workflows, original audio preservation, local acoustic analysis and user-defined observations.

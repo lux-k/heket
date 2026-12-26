@@ -13,6 +13,7 @@ import time
 import select
 import signal
 import shutil
+import heket_common
 
 class AudioSource(ABC):
     def configuration() -> dict:
@@ -45,6 +46,12 @@ class AudioSource(ABC):
                 "required": True,
                 "coerce": int
             },
+            "site": {
+                "type": "select",
+                "label": "Site",
+                "options": [ {"name": "", "value": ""} ] + [ {"name": s["name"], "value": str(s["site_id"])} for s in heket_common.sites_get() ],
+                "coerce": int
+            }
         }
 
 class RTSPAudioSource(AudioSource):

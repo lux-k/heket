@@ -38,6 +38,9 @@ import csv
 import uuid
 import xml.etree.ElementTree as ET
 import zipfile
+import random
+import heket_modules.publication
+import heket_modules.enrichment
 
 LABEL_CANDS = []
 CUSTOM_MODELS = []
@@ -339,9 +342,10 @@ SPDX-License-Identifier: AGPL-3.0-only
     Type: <span id="source_info_type"></span>
     </ul>
 
+    <input type="hidden" id="record_form_source_id">
     <h2>Add Record</h2>
     <ul>
-    Record Type: <select id="source_info_new_record_select" onchange="source_info_change_record(this.value)"></select>
+    Record Type: <select id="source_info_new_record_select" onchange="newRecord(this.value,'source',document.getElementById('record_form_source_id').value)"></select>
     </ul>
 
     <h2>Current Records</h2>
@@ -349,17 +353,45 @@ SPDX-License-Identifier: AGPL-3.0-only
 
     <center><button type="button" onclick="this.closest('dialog').close()">Close</button></center>
 </dialog>
+<dialog id="label_trainer_dialog">
+    <h2>Labeling Practice</h2>
+        Mode <select id="label_trainer_mode"><option value="S">Spectrogram</option><option value="A">Audio</option><option selected value="B">Audio and Spectrogram</option></select><br>
+        Classes <select id="label_trainer_classes"><option value="T">Target</option><option value="N">Non-Target</option><option selected value="B">Target and Non-Target</option></select><br>
+        <br>
+        <div id="label_trainer_spectrogram_div">
+            <div style="position: relative; display: inline-block;">
+                <img id="label_trainer_spectrogram_img"
+                    src="#" style="display: block;">
+
+                <div id="label_trainer_spectrogram_overlay"
+                    style="position: absolute; inset: 0; pointer-events: none;">
+                </div>
+            </div>
+            <br><br>
+        </div>
+        <div id="label_trainer_audio_div">
+        <audio controls style="height:10px;" id="label_trainer_audio_audio"></audio><br><br>
+        </div>
+
+        Your guess?<br><br>
+        <div id="label_trainer_options_div">
+        </div>
+        <br>
+        <button id="label_trainer_grade_button" type="button" onclick="label_trainer_grade()">Check</button>  <span id="label_trainer_feedback"></span><bR><br>
+        <center><button type="button" onclick="this.closest('dialog').close()">Stop</button></center>
+</dialog>
 <dialog id="record_dialog">
     <h2><span id="record_form_action"></span> Record</h2>
 
-    <input type="hidden" id="record_form_source_id">
+    <input type="hidden" id="record_form_record_type">
+    <input type="hidden" id="record_form_record_type_id">
     <input type="hidden" id="record_form_record_def_id">
     <input type="hidden" id="record_form_record_id">
     Observed <input type="datetime-local" id="record_observed_datetime" /><br><br>
     <div id="record_form"></div>
     <br>
     <center>
-    <button type="button" id="source_info_new_record">Save</button>  <button type="button" onclick="this.closest('dialog').close()">Cancel</button>
+    <button type="button" id="record_form_save_button">Save</button>  <button type="button" onclick="this.closest('dialog').close()">Cancel</button>
     </center>
     </ul>
 </dialog>
@@ -1036,7 +1068,9 @@ LIMIT ? OFFSET ?""", [heket_config.CONF_STRONG, 1, limit, (frog_page - 1) * limi
 
     html += "<h2>Test</h2><ul><form method=\"POST\" action=\"/label_test\" enctype=\"multipart/form-data\"><input type=\"file\" name=\"file\"><br>"
     html += "start at <input style=\"width: 40px\" name=\"start\" value=\"0\"> seconds <button type=\"submit\">Upload</button></form></ul>"
-    
+
+    html += "<h2>Practice</h2><ul><button onclick=\"showLabelTrainerDialog()\">Practice</button>"
+
     html += "</ul>"
     html += "</div>"
 
@@ -1116,6 +1150,56 @@ def record_definitions_get(rec_def_id):
     #print(res)
     return res
 
+@app.route("/api/slice/random", methods=["GET"])
+def random_slice():
+    classes = request.args.get("classes")
+    conn = get_db()
+    cur = conn.cursor()
+    if classes == "B":
+        cur.execute("SELECT detection_id, labeled, offset, duration, slice_id FROM detection_slices WHERE labeled is not null LIMIT 1 OFFSET ABS(RANDOM()) % MAX((SELECT COUNT(*) FROM detection_slices where labeled is not null), 1)")
+    elif classes == "T":
+        cur.execute("SELECT detection_id, labeled, offset, duration, slice_id FROM detection_slices inner join class_metadata on class_metadata.label_name = detection_slices.labeled WHERE class_metadata.target = 1 and labeled is not null LIMIT 1 OFFSET ABS(RANDOM()) % MAX((SELECT COUNT(*) FROM detection_slices inner join class_metadata  on detection_slices.labeled = class_metadata.label_name where labeled is not null and class_metadata.target = 1), 1)")
+    elif classes == "N":
+        cur.execute("SELECT detection_id, labeled, offset, duration, slice_id FROM detection_slices left join class_metadata on class_metadata.label_name = detection_slices.labeled WHERE (class_metadata.target = 0 or class_metadata.target is null) and labeled is not null LIMIT 1 OFFSET ABS(RANDOM()) % MAX((SELECT COUNT(*) FROM detection_slices left join class_metadata on detection_slices.labeled = class_metadata.label_name where labeled is not null and (class_metadata.target = 0 or class_metadata.target is null)), 1)")
+
+    row = cur.fetchone()
+
+    if row is None:
+        return {}
+
+    res = {"detection_id": row[0], "label": row[1], "slice_offset": row[2], "slice_duration": row[3], "slice_id": row[4]}
+
+    cur.execute("SELECT duration, file from detections where id = ?",[row[0]])
+    row = cur.fetchone()
+    res["duration"] = row[0]
+    res["file"] = row[1]
+
+    # options
+    options = [ res["label"] ]
+    labels = []
+
+    global LABEL_CANDS
+  
+    if classes == "T":
+        cur.execute("select label_name from class_metadata where target = 1")
+        for r in cur.fetchall():
+            labels.append(r[0])
+    elif classes == "N":
+        labels = LABEL_CANDS.copy()
+        cur.execute("select label_name from class_metadata where target = 1")
+        for r in cur.fetchall():
+            labels.remove(r[0])
+    else:
+        labels = LABEL_CANDS.copy()
+
+    labels.remove(res["label"])
+
+    while (len(options) < 4 and len(labels) > 0):
+        options.append(labels.pop(random.randrange(len(labels))))
+    options.sort()
+    res["options"] = options
+    return res
+
 @app.route("/api/record/<recordId>", methods=["GET"])
 def record_get(recordId):
     rec_def_id = int(recordId)
@@ -1132,51 +1216,68 @@ def record_get(recordId):
     #print("res is", res)
     return res
 
+@app.route("/api/site/<siteId>/publication", methods=["GET"])
+def site_publication(siteId):
+    site_id = heket_modules.publication.site_to_id(siteId)
+
+    if site_id is not None:
+        filename = heket_modules.publication.publish_site(site_id)
+ 
+    return send_from_directory(os.path.join(heket_config.CACHE_DIR, "publication"), filename)    
+
 @app.route("/api/record", methods=["POST"])
 def record_create():
     data = request.get_json()
 
-    sourceId = None
     record_def_id = None
     record_id = None
 
-    sourceId = data["source_id"]
+    print(data)
+
     record_def_id = data["record_definition_id"]
     record_id = data["record_id"]
-
-    #print(sourceId, record_def_id, data)
 
     conn = get_db()
     cur = conn.cursor()
 
     if record_id is not None:
         cur.execute("""update records set modified_ts = ?, data=?, observed_ts = ? where record_id = ?""",[turtlepond.dates.get_epoch(),json.dumps(data["record"]), turtlepond.dates.isodate_to_epoch(data["observed"],tz=data["timezone"]), record_id])
+        cur.execute("""select record_type, record_type_id from records where record_id = ?""",[record_id])
+        r = cur.fetchone()
+        record_type = r[0]
+        record_type_id = r[1]
     else:
-        cur.execute("""insert into records (record_def_id, source_id, created_ts, observed_ts, data) values (?,?,?,?,?)""",
-                    [record_def_id,sourceId,turtlepond.dates.get_epoch(), turtlepond.dates.isodate_to_epoch(data["observed"], tz=data["timezone"]),json.dumps(data["record"])])
+        record_type = data["record_type"]
+        record_type_id = data["record_type_id"]
+        if record_type == "heket":
+            record_type_id = 1
+
+        cur.execute(f"""insert into records (record_def_id, record_type, record_type_id, created_ts, observed_ts, data) values (?,?,?,?,?,?)""",
+                    [record_def_id,record_type,record_type_id,turtlepond.dates.get_epoch(), turtlepond.dates.isodate_to_epoch(data["observed"], tz=data["timezone"]),json.dumps(data["record"])])
         record_id = cur.lastrowid
+
     conn.commit()
 
-    return {"record_id": record_id}
+    return {"record_id": record_id, "record_type_id": record_type_id}
 
 @app.route("/api/records", methods=["GET"])
 def records_get():
-    sourceId = request.args.get("source_id", default=None, type=int)
-
     conn = get_db()
     cur = conn.cursor()
 
-    sql = "select r.observed_ts, r.data, r.record_id, d.jmes_succinct, d.name from records r inner join record_definitions d on r.record_def_id = d.record_def_id where "
-    if sourceId is None:
-        sql += "source_id is null"
-        cur.execute(sql)
+    record_type = request.args["record_type"]
+    
+    sql = "select r.observed_ts, r.data, r.record_id, d.jmes_succinct, d.name, r.record_type, r.record_type_id from records r inner join record_definitions d on r.record_def_id = d.record_def_id where record_type = ?"
+    if "record_type_id" in request.args:
+        record_type_id = request.args["record_type_id"]
+        sql += " and record_type_id = ?"
+        cur.execute(sql, [record_type, int(record_type_id)])
     else:
-        sql += "source_id = ?"
-        cur.execute(sql, [sourceId])
+        cur.execute(sql, [record_type])
     
     res = []
     for r in cur.fetchall():
-        res.append( {"created_ts": r[0], "created_datetime": turtlepond.dates.epoch_to_local(r[0]), "line": jmespath.search(r[3], json.loads(r[1])), "record_id": r[2], "name": r[4]})
+        res.append( {"created_ts": r[0], "created_datetime": turtlepond.dates.epoch_to_local(r[0]), "line": jmespath.search(r[3], json.loads(r[1])), "record_id": r[2], "name": r[4], "record_type": r[5], "record_type_id": r[6]})
 
     return res
 
@@ -2418,6 +2519,9 @@ def setup(values=None,errors=None):
     <button type="button" id="btn-records"
         onclick="showSetupTab('records')">Records</button>
 
+    <button type="button" id="btn-sites"
+        onclick="showSetupTab('sites')">Sites</button>
+
     <button type="button" id="btn-integrations"
         onclick="showSetupTab('integrations')">TurtlePond.us</button>
 
@@ -2541,14 +2645,24 @@ def setup(values=None,errors=None):
     html += "<button type=\"submit\">Upload</button>"
     html += "</form>"
     html += """
-    <h2>Add Record</h2>
+    <h2>Add Heket Record</h2>
     <ul>
-    Record Type: <select id="heket_new_record_select" onchange="source_info_change_record(this.value)"></select>
+    Record Type: <select id="heket_new_record_select" onchange="newRecord(this.value,'heket')"></select>
     </ul>
 
-    <h2>Current Records</h2>
+    <h2>Current Heket Records</h2>
     <ul><div id="heket_records_form"></div></ul>
     """
+    html += "</ul></div>"
+
+    html += "<div class=\"setup-pane\" id=\"tab-sites\"><ul>"
+    html += "<h2>Sites</h2>"
+    html += "<ul>"
+    for r in heket_common.sites_get():
+        html += f"{r['name']}"
+
+    html += "</ul><h2>New Site</h2><ul>"
+    html += "<form method=\"POST\" action=\"/site_new\">Site Name: <input id=\"site_new_name\" name=\"name\"> <button type=\"submit\">Add</button></form>"
     html += "</ul></div>"
 
     html += "<div class=\"setup-pane\" id=\"tab-storage\"><ul>"
@@ -2647,6 +2761,16 @@ def download_txt():
     resp.headers["Cache-Control"] = "no-store, no-cache, must-revalidate, max-age=0"
     return resp
 
+@app.route("/site_new", methods=["POST"])
+def site_new():
+    name = request.form["name"]
+    conn = get_db()
+    cur = conn.cursor()
+    cur.execute(f"""insert into sites (name) values (?)""", [name])
+    conn.commit()
+
+    return redirect(url_for("setup_page"))
+
 @app.route("/record_definition", methods=["POST"])
 def record_definition():
     try:
@@ -2713,11 +2837,11 @@ def audio_source_update():
     cur = conn.cursor()
 
     if id == 0:
-        cur.execute(f"""insert into sources (type, name, lat, lon, config,enabled,retention_days,updated_ts) values (?,?,?,?,?,?,?,?)""",
-                     [vals["type"], vals["name"], vals["latitude"], vals["longitude"], heket_audio_source.toJson(values=vals), enabled,vals["retention"],turtlepond.dates.get_epoch()])
+        cur.execute(f"""insert into sources (type, name, lat, lon, config,enabled,retention_days,updated_ts,site_id) values (?,?,?,?,?,?,?,?,?)""",
+                     [vals["type"], vals["name"], vals["latitude"], vals["longitude"], heket_audio_source.toJson(values=vals), enabled,vals["retention"],turtlepond.dates.get_epoch(),vals["site"]])
     else:
-        cur.execute(f"""update sources set type=?,name=?,lat=?,lon=?,config=?,enabled=?,retention_days=?,updated_ts=? where source_id=?""", 
-                    [vals["type"], vals["name"], vals["latitude"], vals["longitude"], heket_audio_source.toJson(values=vals), enabled, vals["retention"], turtlepond.dates.get_epoch(), id])
+        cur.execute(f"""update sources set type=?,name=?,lat=?,lon=?,config=?,enabled=?,retention_days=?,updated_ts=?,site_id=? where source_id=?""", 
+                    [vals["type"], vals["name"], vals["latitude"], vals["longitude"], heket_audio_source.toJson(values=vals), enabled, vals["retention"], turtlepond.dates.get_epoch(),vals["site"], id])
     conn.commit()
 
     update_source_names()
@@ -3230,145 +3354,7 @@ def classifier_watcher():
 
 @app.route('/api/enrichment/wikipedia/<label_name>')
 def species_cache_wikipedia(label_name):
-    conn = get_db()
-    cur = conn.cursor()
-
-    src = 'wikipedia'
-    cur.execute("""select last_update_ts, data from class_enrichment where source =? and label_name = ?""", [src, label_name])
-    row = cur.fetchone()
-    if row is None or (row[0] + 86400 * 7) < turtlepond.dates.get_epoch():
-        #cache expired for this entry
-        print("Cache expired")
-
-        cache = {"title": label_name, "extract": "Information not found on Wikipedia.", "url": None}
-        try:
-            cur.execute("""select latin_name from class_metadata where label_name = ?""", [label_name])
-            row = cur.fetchone()
-            if row is not None:
-                wiki = requests.Session()
-
-                wiki.headers.update({
-                    "User-Agent": "Heket/" + str(heket_config.VERSION) + " (https://github.com/lux-k/heket)"
-                })
-
-                response = wiki.get(
-                    "https://en.wikipedia.org/w/api.php",
-                    params={
-                        "action": "query",
-                        "titles": row[0],
-                        "redirects": 1,
-                        "prop": "extracts|pageimages|info|pageprops",
-                        "ppprop": "wikibase_item",
-                        "exintro": 1,
-                        "explaintext": 1,
-                        "pithumbsize": 400,
-                        "inprop": "url",
-                        "format": "json",
-                        "formatversion": 2
-                    },
-                    timeout=10
-                    )
-
-                response.raise_for_status()
-                data = response.json()
-
-                if "query" in data and "pages" in data["query"] and len(data["query"]["pages"]) > 0:
-                    cache = {"title": data["query"]["pages"][0]["title"], "extract": data["query"]["pages"][0]["extract"], "url": data["query"]["pages"][0]["fullurl"]}
-                    orig_data = data
-                    if "thumbnail" in data["query"]["pages"][0]:
-                        img = data["query"]["pages"][0]["pageimage"]
-                        thumbnail = data["query"]["pages"][0]["thumbnail"]["source"]
-
-                        response = wiki.get(
-                            "https://en.wikipedia.org/w/api.php",
-                            params = {
-                                "action": "query",
-                                "titles": f"File:{img}",
-                                "prop": "imageinfo",
-                                "iiprop": "extmetadata",
-                                "format": "json",
-                                "formatversion": 2
-                            },
-                            timeout=10
-                            )
-
-                        response.raise_for_status()
-
-                        data = response.json()
-                        cache["img_license"] = data["query"]["pages"][0]["imageinfo"][0]['extmetadata']["Credit"]["value"] + f", <a href=\"{data['query']['pages'][0]['imageinfo'][0]['extmetadata']['LicenseUrl']['value']}\">{data['query']['pages'][0]['imageinfo'][0]['extmetadata']['LicenseShortName']['value']}</a>."
-
-                        path = os.path.join(heket_config.DATA_DIR, "cache","enrichment",src)
-                        #print("Path=",path)
-                        os.makedirs(path, exist_ok=True)
-                        file_name = label_name + Path(img).suffix
-
-                        #print(thumbnail)
-                        response = wiki.get(thumbnail)
-                        response.raise_for_status()
-
-                        with open(os.path.join(path, file_name), "wb") as file:
-                            file.write(response.content)
-                        cache["img_file"] = file_name
-
-                    data = orig_data
-                    if "pageprops" in  data["query"]["pages"][0] and "wikibase_item" in data["query"]["pages"][0]["pageprops"]:
-                        cache["wikibase_id"] = data["query"]["pages"][0]["pageprops"]["wikibase_item"]
-                        response = wiki.get(
-                            "https://www.wikidata.org/w/api.php",
-                            params={
-                                "action": "wbgetentities",
-                                "ids": cache["wikibase_id"],
-                                "props": "claims",
-                                "format": "json"
-                            },
-                            timeout=10
-                        )
-
-                        response.raise_for_status()
-                        data = response.json()
-
-                        if "P141" in data["entities"][cache["wikibase_id"]]["claims"]:
-                            #we found it
-                            pass
-                        elif "P12765" in data["entities"][cache["wikibase_id"]]["claims"]:
-                            #see if we're referred
-                            cache["wikibase_id"] = data["entities"][cache["wikibase_id"]]["claims"]["P12765"][0]["mainsnak"]["datavalue"]["value"]["id"]
-                            response = wiki.get(
-                                "https://www.wikidata.org/w/api.php",
-                                params={
-                                    "action": "wbgetentities",
-                                    "ids": cache["wikibase_id"],
-                                    "props": "claims",
-                                    "format": "json"
-                                },
-                                timeout=10
-                            )
-
-                            response.raise_for_status()
-                            data = response.json()
-
-                        IUCN_STATUS = {
-                            "Q211005":   ("LC", "Least Concern"),
-                            "Q719675":   ("NT", "Near Threatened"),
-                            "Q278113":   ("VU", "Vulnerable"),
-                            "Q96377276": ("EN", "Endangered"),
-                            "Q219127":   ("CR", "Critically Endangered"),
-                            "Q239509":   ("EW", "Extinct in the Wild"),
-                            "Q237350":   ("EX", "Extinct"),
-                            "Q3245245":  ("DD", "Data Deficient"),
-                            "Q3350324":  ("NE", "Not Evaluated"),
-                        }
-
-                        cache["iucn_redlist_abbr"], cache["iucn_redlist_label"] = IUCN_STATUS[ data["entities"][cache["wikibase_id"]]["claims"]["P141"][0]["mainsnak"]["datavalue"]["value"]["id"] ]
-        except Exception as e:
-            print(e)
-
-        print(cache)
-        cur.execute("""insert into class_enrichment (source, label_name, last_update_ts, data) values (?,?,?,?) on conflict(source, label_name) do update set last_update_ts = excluded.last_update_ts, data = excluded.data""", ['wikipedia', label_name, turtlepond.dates.get_epoch(), json.dumps(cache)])
-        conn.commit()
-        return cache
-    else:
-        return json.loads(row[1])
+    return heket_modules.enrichment.enrich_wikipedia(label_name)
 
 def classifier_demo_page(prediction=""):
     html = "<h1>Classifier Demo</h1><ul>Picture this being an app on a phone. The user either records live audio or finds a recorded clip on their phone.<br>I provided some frog clips below for convenience.</ul>"

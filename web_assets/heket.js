@@ -88,8 +88,7 @@ function start_ext_capture() {
     }
 }
 
-
-document.getElementById('source_info_new_record').addEventListener('click', async () => {
+document.getElementById('record_form_save_button').addEventListener('click', async () => {
     jedison.showValidationErrors();
 
     const errors = jedison.getErrors(['error']);
@@ -101,36 +100,50 @@ document.getElementById('source_info_new_record').addEventListener('click', asyn
 
     const data = jedison.getValue();
 
-    var source_id = parseInt(document.getElementById('record_form_source_id').value);
+    var record_type = document.getElementById('record_form_record_type').value;
+    var record_type_id = document.getElementById('record_form_record_type_id').value;
+    //var source_id = parseInt(document.getElementById('record_form_source_id').value);
     var rec_def_id = parseInt(document.getElementById('record_form_record_def_id').value);
     var record_id = parseInt(document.getElementById('record_form_record_id').value);
 
-    const post = {"record_id": record_id, "source_id": source_id, "record_definition_id": rec_def_id, "record": data,
-         "observed": document.getElementById('record_observed_datetime').value, "timezone": Intl.DateTimeFormat().resolvedOptions().timeZone};
 
-    await fetch('/api/record', {
+    var post = {};
+
+    if (Number.isNaN(record_id)) {
+        post = {"record_id": record_id, "record_type": record_type, "record_type_id": record_type_id, "record_definition_id": rec_def_id, "record": data,
+            "observed": document.getElementById('record_observed_datetime').value, "timezone": Intl.DateTimeFormat().resolvedOptions().timeZone};
+    } else {
+        post = {"record_id": record_id, "record_definition_id": rec_def_id, "record": data,
+            "observed": document.getElementById('record_observed_datetime').value, "timezone": Intl.DateTimeFormat().resolvedOptions().timeZone};
+    }
+
+    const res = await fetch('/api/record', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(post)
     });
+    const dataRes = await res.json()
 
     postToast("Record updated");
 
     if (document.getElementById('source_info_dialog').open)
-        await populateSourceDialog(source_id);
+        await populateSourceDialog(dataRes["record_type_id"]);
     if (document.getElementById('heket_records_form'))
         await populateHeketFormDialog();
     document.getElementById('record_dialog').close();
 });
 
-async function source_info_change_record(value) {
+async function newRecord(value,type,type_id="") {
+    //value = record def id, type = type of record, e.g. source, heket, etc., type_id
     document.getElementById('record_form_record_def_id').value = value;
+    document.getElementById('record_form_record_type').value = type;
+    document.getElementById('record_form_record_type_id').value = type_id;
     document.getElementById('record_form_record_id').value = "";
+
     const res = await fetch("/api/record_definition/" + value);
     const data = await res.json();
 
     const { default: Jedison } = await import('/web_assets/ext/jedison/jedison.js');
-    //console.log(module);
 
     if (window.jedison)
         window.jedison.destroy();
@@ -151,6 +164,124 @@ async function source_info_change_record(value) {
     document.getElementById("record_dialog").showModal();
 }
 
+async function showLabelTrainerDialog() {
+    if (await label_trainer_next())
+        document.getElementById("label_trainer_dialog").showModal();
+    else
+        alert("There aren't enough labeled recordings to practice yet.");
+}
+
+document.getElementById("label_trainer_mode").addEventListener("change", () => {
+    var mode = document.getElementById('label_trainer_mode').value;
+
+    document.getElementById('label_trainer_spectrogram_div').style.display = 'none';
+    document.getElementById('label_trainer_audio_div').style.display = 'none';
+
+    if (mode === "S") {
+        document.getElementById('label_trainer_spectrogram_div').style.display = 'block';
+    } else if (mode === "A") {
+        document.getElementById('label_trainer_audio_div').style.display = 'block';
+    } else {
+        document.getElementById('label_trainer_spectrogram_div').style.display = 'block';
+        document.getElementById('label_trainer_audio_div').style.display = 'block';
+    }
+
+    label_trainer_next();
+});
+
+document.getElementById("label_trainer_classes").addEventListener("change", () => {
+    label_trainer_next();
+});
+
+var label_train_start = 0;
+var label_train_end = 0;
+var label_train_audio = document.getElementById('label_trainer_audio_audio');
+var label_train_answer = "";
+
+function label_train_end_fn() {
+    if (label_train_audio.currentTime >= label_train_end) {
+        label_train_audio.pause();
+        label_train_audio.currentTime = label_train_start;
+    }
+}
+
+function label_train_start_fn() {
+    if (label_train_audio.currentTime < label_train_start ||
+        label_train_audio.currentTime >= label_train_end) {
+        label_train_audio.currentTime = label_train_start;
+    }
+}
+
+label_train_audio.addEventListener("play", label_train_end_fn);
+label_train_audio.addEventListener("timeupdate", label_train_start_fn);    
+
+async function label_trainer_next() {
+    
+    const res = await fetch('/api/slice/random?classes=' + document.getElementById('label_trainer_classes').value);
+    const data = await res.json();
+
+    if (!data["detection_id"]) {
+        return false;
+    }
+
+    var spectro = document.getElementById('label_trainer_spectrogram_img');
+    spectro.src = `/spectrogram/${data['detection_id']}`;
+
+    document.getElementById("label_trainer_feedback").innerHTML = "";
+    document.getElementById("label_trainer_grade_button").textContent = "Check my answer";
+
+    const start = data["slice_offset"] / data["duration"] * 100;
+    const end = (data["slice_offset"] + data["slice_duration"]) / data["duration"] * 100;
+
+    label_train_start = data["slice_offset"];
+    label_train_end = data["slice_offset"] + data["slice_duration"];
+
+    document.getElementById('label_trainer_spectrogram_overlay').style.background = `linear-gradient(
+        to right,
+        rgba(0,0,0,0.65) ${start}%,
+        transparent ${start}%,
+        transparent ${end}%,
+        rgba(0,0,0,0.65) ${end}%
+    )`;
+
+    label_train_audio.src = `/recordings/${data['file']}`;
+    label_train_answer = data["label"];
+
+    var options = document.getElementById('label_trainer_options_div');
+    options.innerHTML = "";
+    data["options"].forEach(opt => {
+        const label = document.createElement('label');
+        const radio = document.createElement('input');
+    
+        radio.type = 'radio';
+        radio.name = 'label-train-option';
+        radio.value = opt;
+        label.append(radio, ` ${opt}`);
+        options.appendChild(label);
+        options.appendChild(document.createElement("br"));
+    });
+
+    return true;
+}
+
+async function label_trainer_grade() {
+    if (document.getElementById("label_trainer_grade_button").textContent.startsWith("Next")) {
+        label_trainer_next();
+    } else {
+        const selected = document.querySelector('input[name="label-train-option"]:checked');
+        if (selected) {
+            if (selected.value !== label_train_answer) {
+                selected.classList.remove("gentle_shake");
+                void selected.offsetWidth;
+                selected.classList.add("gentle_shake");
+                document.getElementById("label_trainer_feedback").innerHTML = "Not quite. Try again!";
+            } else {
+                document.getElementById("label_trainer_feedback").innerHTML = "✅ Good work!";
+                document.getElementById("label_trainer_grade_button").textContent = "Next recording";
+            }
+        }
+    }
+}
 
 async function showSpeciesInfoDialog(class_id) {
     const res = await fetch('/api/enrichment/wikipedia/'+class_id);
@@ -226,7 +357,12 @@ async function populateFormRecords(div, url) {
 
 async function populateHeketFormDialog() {
     await populateFormListBox("heket_new_record_select", "/api/heket");
-    await populateFormRecords("heket_records_form", "/api/records");
+    await populateFormRecords("heket_records_form", "/api/records?record_type=heket&record_type_id=1");
+ }
+
+ async function populateSiteFormDialog(siteId) {
+    await populateFormListBox("site_new_record_select", "/api/sites");
+    await populateFormRecords("site_records_form", "/api/records?record_type=site&record_type_id=" + siteId);
  }
 
 async function populateSourceDialog(sourceId) {
@@ -235,7 +371,7 @@ async function populateSourceDialog(sourceId) {
     document.getElementById("source_info_name").innerHTML = data["name"]
     document.getElementById("source_info_type").innerHTML = data["type"]
 
-    await populateFormRecords("source_info_records_form", "/api/records?source_id=" + sourceId);
+    await populateFormRecords("source_info_records_form", "/api/records?record_type=source&record_type_id=" + sourceId);
  }
 
 async function toggleRecordDefinition(id, status) {
@@ -259,7 +395,6 @@ async function deleteRecord(t, recordId) {
 }
 
 async function editRecord(t, recordId) {
-    //document.getElementById('source_info_new_record_record_def_id').value = value;
     document.getElementById('record_form_record_id').value = recordId;
     const res = await fetch("/api/record/" + recordId);
     const data = await res.json();
@@ -317,7 +452,6 @@ async function exportDarwin() {
     a.click();
 
     URL.revokeObjectURL(url);    
-
 }
 
 async function showShareDialog(detectionId) {
@@ -771,3 +905,6 @@ function showSetupTab(name) {
 
 if (document.getElementById("heket_records_form"))
     populateHeketFormDialog();
+
+//if (document.getElementById("site_records_form"))
+//    populateSiteFormDialog();
